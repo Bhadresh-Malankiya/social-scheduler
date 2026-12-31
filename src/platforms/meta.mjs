@@ -15,9 +15,9 @@ export async function meta(url, token, { auth = 'Bearer', headers = {}, ...o } =
 }
 
 // What is pasted on the Connect page becomes one Page token per Page, plus its Instagram account.
-export async function connect({ appId, appSecret, token }) {
+export async function connect({ appId, appSecret, token, lasting }) {
   if (!token) throw new Error('Paste the access token.');
-  if (appId && appSecret) {
+  if (appId && appSecret && !lasting) { // turn the short token into a lasting one
     const r = await call(`${GRAPH()}/oauth/access_token?` + form({ grant_type: 'fb_exchange_token', client_id: appId, client_secret: appSecret, fb_exchange_token: token }), { secrets: [token, appSecret] });
     token = r.access_token;
   }

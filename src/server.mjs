@@ -91,7 +91,7 @@ async function saveAccounts(list) {
   return list.map(publicAccount);
 }
 export async function connectMeta(b) {
-  const found = await meta.connect({ appId: b.appId?.trim(), appSecret: b.appSecret?.trim(), token: b.token?.trim() });
+  const found = await meta.connect({ appId: b.appId?.trim(), appSecret: b.appSecret?.trim(), token: b.token?.trim(), lasting: b.lasting === true });
   return saveAccounts(found);
 }
 function googleStart(b) {
@@ -277,4 +277,4 @@ export function serve(wanted = 4300) {
     server.listen(wanted, '127.0.0.1');
   });
 }
-export { addPosts, posts };
+export { act, addPosts, makeData, posts };

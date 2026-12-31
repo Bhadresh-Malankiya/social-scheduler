@@ -19,6 +19,6 @@ Read README.md, then docs/SETUP.md (helping someone set up) or CONTRIBUTING.md (
 
 ## Commands
 
-`npm start`, `npm test`, `npm run check`, `node src/cli.mjs list | accounts | add --from posts.json | update`.
+`npm start`, `npm test`, `npm run check`, `node src/cli.mjs list | accounts | add --from posts.json | try ID | post stop ID | update`.
 
 To schedule posts for someone: write a posts.json (docs/POST_FORMAT.md), show them the texts and times, then `add` after their yes.

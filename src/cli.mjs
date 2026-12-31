@@ -58,14 +58,20 @@ const commands = {
     for (const p of list) { p.media = await Promise.all((p.media || []).map(send)); p.sound = await send(p.sound); }
     console.log(`Added ${(await addPosts(list)).added}.`);
   },
+  async 'data-repo'() { const { makeData } = await import('./server.mjs'); console.log(`${(await makeData(args[0])).dataRepo} is ready, and private.`); },
   async accounts() { for (const a of read('accounts.json', [])) console.log(`${a.key}  ${a.platform}  ${a.name}`); },
   async connect() { // node src/cli.mjs connect --env-file ~/keys.env   (META_APP_ID, META_APP_SECRET, META_TOKEN or META_PAGE_TOKEN)
     const f = opt('env-file'); if (!f) throw new Error('Use: connect --env-file FILE');
     const e = Object.fromEntries(fs.readFileSync(f, 'utf8').split('\n').map(l => /^(\w+)=(.*)$/.exec(l.trim())).filter(Boolean).map(m => [m[1], m[2].replace(/^["']|["']$/g, '')]));
     const { connectMeta } = await import('./server.mjs'), page = !e.META_TOKEN && e.META_PAGE_TOKEN;
-    for (const a of await connectMeta(page ? { token: page } : { appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, token: e.META_TOKEN })) console.log(`Connected ${a.platform}: ${a.name}`);
+    for (const a of await connectMeta(page ? { token: page, appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, lasting: true } : { appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, token: e.META_TOKEN })) console.log(`Connected ${a.platform}: ${a.name}`);
+  },
+  async post() { // node src/cli.mjs post stop|resume|now|again|delete POST-ID
+    const { act, posts } = await import('./server.mjs'), [action, id] = args, all = await posts(), p = /^[0-9a-f]{4,12}$/.test(id || '') && [...all.waiting, ...all.done].filter(x => x.id?.startsWith(id));
+    if (!['stop', 'resume', 'now', 'again', 'delete'].includes(action) || p?.length !== 1) throw new Error('Use: post stop|resume|now|again|delete POST-ID (the ids are in: list)');
+    await act({ path: p[0].path, action }); console.log('Done.');
   },
   async update() { const { update } = await import('./server.mjs'); console.log((await update()).changed ? 'Updated. Start it again with: npm start' : 'Already the newest version.'); }
 };
-if (!Object.hasOwn(commands, cmd || '')) { console.log('Commands: start, list, try POST-ID, add --from posts.json, accounts, connect --env-file FILE, run-here, update'); process.exit(cmd ? 1 : 0); }
+if (!Object.hasOwn(commands, cmd || '')) { console.log('Commands: start, list, try POST-ID, add --from posts.json, post stop|resume|now|again|delete POST-ID, accounts, connect --env-file FILE, data-repo, run-here, update'); process.exit(cmd ? 1 : 0); }
 try { await commands[cmd](); } catch (e) { console.error('✗ ' + scrub(e.message)); process.exitCode = 1; }
