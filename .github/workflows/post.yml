@@ -1,0 +1,27 @@
+name: Post what is due
+
+on:
+  schedule:
+    # Every 15 minutes. Not on the full hour, when GitHub is busiest.
+    - cron: '7,22,37,52 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never two at once. A run that is posting is never cut off.
+concurrency:
+  group: post
+  cancel-in-progress: false
+
+jobs:
+  post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node src/cli.mjs run
+        env:
+          SECRETS_JSON: ${{ toJSON(secrets) }}

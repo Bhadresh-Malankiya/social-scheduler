@@ -1,0 +1,14 @@
+node_modules/
+.DS_Store
+*.log
+# Secrets and content never belong in this public repo
+.env*
+*.env
+accounts.json
+posts/
+done/
+*.mp4
+*.mov
+*.mp3
+*.wav
+*.m4a

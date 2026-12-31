@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="key" content="%KEY%">
+<title>Social scheduler</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<nav id="nav" aria-label="Main">
+  <a class="brand" href="#queue"><img src="/icon.svg" alt="" width="28" height="28">Social scheduler</a>
+  <a href="#new" class="btn main">New post</a>
+  <a href="#queue" data-v="queue">Schedule</a>
+  <a href="#many" data-v="many">Add many</a>
+  <a href="#accounts" data-v="accounts">Accounts</a>
+  <a href="#setup" data-v="setup">Setup and settings</a>
+  <div id="health"></div>
+</nav>
+<main id="view" tabindex="-1"><p class="quiet">Loading…</p></main>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "name": "social-scheduler",
+  "version": "0.1.0",
+  "description": "Schedule Instagram, Facebook and YouTube posts for free. GitHub posts them, even when your computer is off.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": { "node": ">=20" },
+  "bin": { "social-scheduler": "src/cli.mjs" },
+  "scripts": {
+    "start": "node src/cli.mjs start",
+    "test": "node --test test/*.test.mjs",
+    "check": "node test/check.mjs"
+  }
+}
