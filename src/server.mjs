@@ -15,10 +15,10 @@ import * as youtube from './platforms/youtube.mjs';
 import { DEFAULTS } from './run.mjs';
 
 const SITE = path.join(ROOT, 'site'), KEY = randomBytes(24).toString('hex');
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const MEDIA = { mp4: 'video/mp4', mov: 'video/quicktime', m4v: 'video/mp4', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', mp3: 'audio/mpeg', m4a: 'audio/mp4', aac: 'audio/aac', wav: 'audio/wav', ogg: 'audio/ogg' };
 const WORKFLOW = 'post.yml';
-let gh, port, oauth;
+let gh, port, oauth, offer;
 const fail = (m, status = 400) => Object.assign(new Error(m), { status });
 
 async function data() {
@@ -27,12 +27,13 @@ async function data() {
   if (gh?.repo !== c.dataRepo) gh = new GitHub(await ghToken(), c.dataRepo);
   return gh;
 }
-const publicAccount = a => ({ key: a.key, platform: a.platform, id: a.id, name: a.name, until: a.until, unsure: a.unsure });
+const pageOf = a => a.platform === 'instagram' ? `https://www.instagram.com/${a.name.replace('@', '')}/` : a.platform === 'youtube' ? `https://www.youtube.com/channel/${a.id}` : `https://www.facebook.com/${a.id}`;
+const publicAccount = a => ({ key: a.key, link: pageOf(a), platform: a.platform, id: a.id, name: a.name, until: a.until, unsure: a.unsure });
 const accounts = () => read('accounts.json', []);
 
 // ---- setup ----
 export async function setup() {
-  const s = { gh: 'ok', repo: null, dataRepo: null, runner: false, timer: null, accounts: accounts().map(publicAccount), google: !!read('config.json', {}).google };
+  const s = { gh: 'ok', repo: null, dataRepo: null, runner: false, timer: null, accounts: accounts().map(publicAccount), google: read('config.json', {}).google?.clientId || null };
   let token; try { token = await ghToken(); } catch (e) { return { ...s, gh: e.step }; }
   s.repo = await myRepo();
   if (!s.repo) return { ...s, problem: 'This folder is not a copy from GitHub. Follow step 2.' };
@@ -94,6 +95,29 @@ export async function connectMeta(b) {
   const found = await meta.connect({ appId: b.appId?.trim(), appSecret: b.appSecret?.trim(), token: b.token?.trim(), lasting: b.lasting === true });
   return saveAccounts(found);
 }
+// The page first shows what came with the token, so a person can leave Pages out.
+async function metaFind(b) {
+  const list = await meta.connect({ appId: b.appId?.trim(), appSecret: b.appSecret?.trim(), token: b.token?.trim() });
+  offer = { list, ends: Date.now() + 15 * 60_000 };
+  return { found: list.map((a, i) => ({ i, platform: a.platform, name: a.name, page: a.pageId, until: a.until, unsure: a.unsure })) };
+}
+async function metaSave(b) {
+  const o = offer; if (!o || o.ends < Date.now()) throw fail('This took too long. Connect again.');
+  const list = o.list.filter((a, i) => (b.pick || []).includes(i)); if (!list.length) throw fail('Choose at least one account.');
+  const saved = await saveAccounts(list); offer = null; return saved;
+}
+async function saveGroups({ groups }) {
+  if (!Array.isArray(groups) || groups.length > 50) throw fail('Groups are not readable.');
+  const known = new Set(accounts().map(a => a.key)), names = new Set();
+  const clean = groups.map(g => {
+    const name = String(g.name || '').trim().slice(0, 40), keys = [...new Set(g.accounts || [])].filter(k => known.has(k));
+    if (!name) throw fail('Give the group a name.'); if (names.has(name.toLowerCase())) throw fail(`There are two groups called "${name}".`); names.add(name.toLowerCase());
+    if (!keys.length) throw fail(`Choose at least one account for "${name}".`);
+    return { id: /^[0-9a-f]{8}$/.test(g.id || '') ? g.id : randomBytes(4).toString('hex'), name, accounts: keys };
+  });
+  await (await data()).commit('Groups', async (f, r) => ({ 'settings.json': { ...DEFAULTS, ...await r('settings.json'), groups: clean } }));
+  return { groups: clean };
+}
 function googleStart(b) {
   const c = read('config.json', {}), g = b.clientId ? { clientId: b.clientId.trim(), clientSecret: (b.clientSecret || '').trim() } : c.google;
   if (!g?.clientId?.endsWith('.apps.googleusercontent.com') || !g.clientSecret) throw fail('Paste the client ID (it ends in .apps.googleusercontent.com) and the client secret.');
@@ -111,7 +135,20 @@ async function googleBack(q) {
   if (!String(t.scope).includes(youtube.SCOPE)) throw fail('Tick the YouTube box on Google’s page, then connect again.');
   const cred = { platform: 'youtube', ...o.g, refreshToken: t.refresh_token }, ch = await youtube.channelOf(cred);
   await saveAccounts([{ ...cred, id: ch.id, name: ch.name, ...(t.refresh_token_expires_in ? { until: new Date(Date.now() + t.refresh_token_expires_in * 1000).toISOString() } : {}) }]);
-  return ch.name;
+  return ch;
+}
+
+// Profile pictures come through this computer, are kept in memory only, and are asked for again after 12 hours.
+const faces = new Map();
+async function face(k) {
+  const a = /^offer-\d+$/.test(k) ? offer?.list[+k.slice(6)] : accounts().find(x => x.key === k); if (!a) throw fail('No picture', 404);
+  const id = `${a.platform} ${a.id}`, old = faces.get(id); if (old && old.ends > Date.now()) return old.pic;
+  const pic = (async () => {
+    const url = await (a.platform === 'youtube' ? youtube : meta).picture(a); if (!url || (!/^https:\/\//.test(url) && !process.env.SCHEDULER_TEST_REPO)) return null;
+    const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }), type = r.headers.get('content-type') || ''; if (!r.ok || !/^image\/(jpeg|png|webp|gif)/.test(type)) return null;
+    const bytes = Buffer.from(await r.arrayBuffer()); return bytes.length < 3e6 ? { type, bytes } : null;
+  })().catch(() => null);
+  faces.set(id, { pic, ends: Date.now() + 12 * 3600e3 }); if (!await pic) faces.set(id, { pic, ends: Date.now() + 5 * 60e3 }); return pic;
 }
 
 // ---- posts ----
@@ -144,7 +181,7 @@ async function edit(b) {
     const p = build({ ...b.post, stopped: old.stopped }, accounts(), { old }); return { [at]: null, [fileFor(p)]: p };
   });
 }
-async function act({ path: p, action }) {
+async function act({ path: p, action, at: when }) {
   const g = await data(), at = checkPath(p); let assets = [];
   await g.commit(`${action} post`, async (files, r) => {
     const x = await r(at); if (!x) throw fail(goneMsg, 409);
@@ -153,6 +190,11 @@ async function act({ path: p, action }) {
     if (action === 'stop') { x.stopped = true; return { [at]: x }; }
     if (action === 'resume') { delete x.stopped; return { [at]: x }; }
     if (action === 'now') { x.at = new Date().toISOString(); x.hurry = true; delete x.stopped; delete x.skipAfterHours; return { [at]: null, [fileFor(x)]: x }; }
+    if (action === 'move') {
+      if (x.targets.some(t => t.status.state !== 'waiting')) throw fail('This post has already gone out somewhere, so it can’t be moved.');
+      const t = Date.parse(when); if (!t || !/Z$/.test(when)) throw fail('Choose a date and time.'); if (t < Date.now()) throw fail('That time has passed.');
+      x.at = new Date(t).toISOString(); delete x.hurry; return { [at]: null, [fileFor(x)]: x };
+    }
     if (action === 'again') {
       let n = 0;
       for (const t of x.targets) if (['failed', 'check', 'skipped'].includes(t.status.state)) { if (t.status.state === 'skipped') t.options = { ...t.options, repeat: true }; t.status = { state: 'waiting' }; n++; }
@@ -234,37 +276,37 @@ const routes = {
   'POST /api/posts': b => addPosts(b.posts), 'POST /api/edit': edit, 'POST /api/act': act, 'POST /api/timer': timer,
   'POST /api/check': b => { build(b.post, accounts()); },
   'POST /api/data-repo': b => makeData(b.name), 'POST /api/runner': b => saveRunner(b.token),
-  'POST /api/connect/meta': connectMeta, 'POST /api/connect/google': googleStart,
+  'POST /api/connect/meta': metaFind, 'POST /api/connect/meta/save': metaSave, 'POST /api/groups': saveGroups, 'POST /api/connect/google': googleStart,
   'POST /api/disconnect': async b => { const a = cred(b.key); await dropSecret(await myRepo(), a.key); write('accounts.json', accounts().filter(x => x.key !== a.key)); },
   'POST /api/settings': async b => (await data()).commit('Settings', async (f, r) => ({ 'settings.json': { ...DEFAULTS, ...await r('settings.json'), ...(typeof b.paused === 'boolean' ? { paused: b.paused } : {}), ...(b.gapMinutes >= 0 && b.gapMinutes <= 1440 && b.gapMinutes !== '' ? { gapMinutes: Math.round(b.gapMinutes) } : {}) } })),
   'POST /api/update': async () => { const r = await update(); setTimeout(() => process.exit(75), 400); return r; }
 };
-const page = (title, text) => `<!doctype html><meta charset=utf-8><title>${title}</title><link rel=stylesheet href=/style.css><main class=alone><h1>${title}</h1><p>${String(text).replace(/[<&]/g, c => c === '<' ? '&lt;' : '&amp;')}</p><p><a class="btn main" href="/#accounts">Back to the scheduler</a></p></main>`;
 
 export function serve(wanted = 4300) {
   const server = http.createServer(async (req, res) => {
     const send = (status, v, type = 'application/json') => { res.writeHead(status, { 'Content-Type': type }); res.end(type === 'application/json' ? JSON.stringify(v ?? {}) : v); };
-    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
+    res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src 'self'; form-action 'none'; base-uri 'none'; frame-ancestors 'none'");
     res.setHeader('X-Content-Type-Options', 'nosniff'); res.setHeader('Referrer-Policy', 'no-referrer'); res.setHeader('Cache-Control', 'no-store'); res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     try {
       // Another website open in the same browser must not be able to use this page.
       if (![`127.0.0.1:${port}`, `localhost:${port}`].includes(req.headers.host)) return send(403, { error: 'Open http://127.0.0.1:' + port });
       const u = new URL(req.url, `http://${req.headers.host}`), name = `${req.method} ${u.pathname}`;
       if (name === 'GET /oauth/google') {
-        try { return send(200, page('Connected', `${await googleBack(u.searchParams)} is ready for scheduling.`), TYPES['.html']); }
-        catch (e) { return send(400, page('Not connected', scrub(e.message)), TYPES['.html']); }
+        const back = q => { res.writeHead(302, { Location: `/#accounts?${new URLSearchParams(q)}` }); res.end(); };
+        try { return back({ connected: (await googleBack(u.searchParams)).name }); } catch (e) { return back({ problem: scrub(e.message) }); }
       }
-      if (u.pathname.startsWith('/api/') || u.pathname.startsWith('/media/')) {
-        if (!same(req.headers['x-key'] || (u.pathname.startsWith('/media/') && u.searchParams.get('k')) || '', KEY)) return send(403, { error: 'Reload this page.' });
+      if (/^\/(api|media|face)\//.test(u.pathname)) {
+        if (!same(req.headers['x-key'] || (/^\/(media|face)\//.test(u.pathname) && u.searchParams.get('k')) || '', KEY)) return send(403, { error: 'Reload this page.' });
         if (u.pathname.startsWith('/media/')) { res.writeHead(302, { Location: await (await data()).link(Number(u.pathname.slice(7))) }); return res.end(); }
+        if (u.pathname.startsWith('/face/')) { const p = await face(u.pathname.slice(6)); if (!p) return send(404, { error: 'No picture' }); res.writeHead(200, { 'Content-Type': p.type, 'Cache-Control': 'private, max-age=3600' }); return res.end(p.bytes); }
         if (name === 'POST /api/media') return send(200, await takeFile(req));
         const r = Object.hasOwn(routes, name) && routes[name]; if (!r) return send(404, { error: 'Not found' });
         return send(200, await r(req.method === 'POST' ? await body(req) : {}, u.searchParams));
       }
       if (req.method !== 'GET') return send(405, { error: 'Not allowed' });
       const f = u.pathname === '/' ? 'index.html' : u.pathname.slice(1);
-      if (!/^[\w-]+\.(html|js|css|svg)$/.test(f) || !fs.existsSync(path.join(SITE, f))) return send(404, 'Not found', 'text/plain');
-      let s = fs.readFileSync(path.join(SITE, f), 'utf8'); if (f === 'index.html') s = s.replace('%KEY%', KEY);
+      if (!/^[\w-]+\.(html|js|css|svg|woff2)$/.test(f) || !fs.existsSync(path.join(SITE, f))) return send(404, 'Not found', 'text/plain');
+      let s = fs.readFileSync(path.join(SITE, f)); if (f === 'index.html') s = s.toString('utf8').replace('%KEY%', KEY);
       send(200, s, TYPES[path.extname(f)]);
     } catch (e) {
       const known = e.status || e.errors; if (!known && process.env.SCHEDULER_DEBUG) console.error(e);

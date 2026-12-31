@@ -46,6 +46,7 @@ export default {
 
   // Builds the post at Instagram. Nothing is public until publish().
   async prepare({ cred, type, text, options: o, files, coverUrl, publicUrl, sleep }) {
+    let way = 'by link';
     const make = async (f, extra) => {
       const video = f.kind === 'video';
       const base = { ...extra, ...(video && !extra.media_type ? { media_type: 'VIDEO' } : {}) };
@@ -65,7 +66,7 @@ export default {
         try { // second way: send the bytes ourselves
           const c = await create({ upload_type: 'resumable' });
           await meta(`${RUPLOAD()}/ig-api-upload/${V}/${c.id}`, cred.token, { method: 'POST', auth: 'OAuth', headers: { offset: '0', file_size: String(f.blob.size) }, body: f.blob });
-          return await finish(c.id);
+          way = `sent directly, because the link did not work: ${e.message}`; return await finish(c.id);
         } catch { throw e; } // the first reason is the useful one
       }
     };
@@ -82,7 +83,7 @@ export default {
         audio_configuration: o.song ? { audio_id: o.song.id, audio_volume: o.song.volume, ...(o.song.originalVolume ? { video_volume: o.song.originalVolume } : {}) } : undefined });
     } else id = await make(files[0], type === 'story' ? { ...common, media_type: 'STORIES' } : { ...common, alt_text: o.altText });
     return {
-      handle: { container: id },
+      way, handle: { container: id },
       publish: async () => {
         const m = await meta(`${GRAPH()}/${cred.id}/media_publish`, cred.token, { method: 'POST', body: form({ creation_id: id }) });
         const d = await meta(`${GRAPH()}/${m.id}?fields=permalink`, cred.token).catch(() => ({}));

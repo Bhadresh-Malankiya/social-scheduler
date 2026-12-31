@@ -7,6 +7,7 @@ Use **Security, Report a vulnerability** on this repo, so it stays private until
 ## How logins and posts are protected
 
 - Logins are GitHub secrets, encrypted by `gh` before they leave the computer. A copy is in `~/.social-scheduler/accounts.json`, readable only by your user, for song search and reconnecting. The page never receives them.
+- Profile pictures are fetched by your computer from the platform, kept in memory only, and never put in a repo.
 - The page listens on `127.0.0.1` only. Each start makes a new key that every request needs, and requests for another host name are refused, so other websites open in your browser can't use it.
 - Texts, videos and dates are in a private repo. The scheduler refuses a public one. The timer's token opens that one repo and nothing else.
 - To hand a video to Instagram, the timer uses a signed link from GitHub that works for a short time. The file is never made public.

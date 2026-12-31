@@ -102,7 +102,7 @@ export async function runOnce({ gh, accounts, now = () => Date.now(), sleep = re
           ready.push({ ...x, text, made: await pf.prepare({ cred: acc, type: t.type, text, options: o, files: list, coverUrl, coverFile, publicUrl, sleep }) });
         } catch (e) { await failed(file, key, t, acc, e, tag); }
       }
-      if (dry) for (const { acc } of ready) log(`${tag} → ${acc.platform}: accepted and ready. This was a test, so it was not published.`);
+      if (dry) for (const { acc, made } of ready) log(`${tag} → ${acc.platform}: accepted and ready${made.way ? ` (${made.way})` : ''}. This was a test, so it was not published.`);
       if (!ready.length || dry) return;
 
       // Early runs wait here, so a post goes out at its minute and not whenever GitHub woke up.

@@ -1,232 +1,131 @@
-const KEY = document.querySelector('meta[name=key]').content;
-const $ = s => document.querySelector(s), view = $('#view');
-// Everything is put on the page as text, never as HTML.
-function h(tag, props = {}, ...kids) {
-  const [name, ...cls] = tag.split('.'), e = document.createElement(name); if (cls.length) e.className = cls.join(' ');
-  for (const [k, v] of Object.entries(props || {})) { if (v === undefined || v === null || v === false) continue; if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v); }
-  e.append(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false)); return e;
-}
-const put = (e, ...kids) => e.replaceChildren(...kids.flat(9).filter(x => x !== null && x !== undefined && x !== false && x !== ''));
-async function api(path, body) {
-  let r; try { r = await fetch('/api/' + path, { method: body ? 'POST' : 'GET', headers: { 'x-key': KEY, ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }); }
-  catch { throw new Error('The scheduler on this computer is not running. Start it again with: npm start'); }
-  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong.'), { status: r.status }); return j;
-}
-let toastT; const toast = m => { $('#toast').textContent = m; clearTimeout(toastT); toastT = setTimeout(() => $('#toast').textContent = '', 5000); };
-// A button that can't be pressed twice and shows what went wrong.
-const btn = (label, fn, cls = '') => h('button.btn' + cls, { type: 'button', onclick: async e => { const b = e.currentTarget; b.disabled = true; try { await fn(b); } catch (x) { const box = b.closest('.panel, .compose')?.querySelector('.err'); if (box) { box.textContent = x.message; box.scrollIntoView({ block: 'nearest' }); } else toast(x.message); } finally { b.disabled = false; } } }, label);
-const day = d => new Date(d).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }), clock = d => new Date(d).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
-const local = d => { const x = new Date(d); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 16); }, iso = v => v ? new Date(v).toISOString() : '';
-const ago = d => { const m = Math.round((Date.now() - new Date(d)) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 2880 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
-const STATE = { waiting: 'waiting', publishing: 'posting now', live: 'live', failed: 'not posted', check: 'please check', skipped: 'skipped' };
-let S = {}, P = {}, posts = null, draft = null, busy = 0;
-const acc = k => S.accounts?.find(a => a.key === k), accName = k => { const a = acc(k); return a ? `${P[a.platform].name} ${a.name}` : k.replace('ACCOUNT_', '').split('_')[0].toLowerCase(); };
-const ready = () => S.gh === 'ok' && S.mine && S.dataRepo && S.runner;
+import { what, web, addDays, ago, api, ask, btn, calm, dayName, err, h, icon, input, key, mark, menu, named, put, seg, select, slider, time, toast, until, uploads, weekStart, weekdays, sheet } from './ui.js';
+import { acc, accName, broken, face, go, groups, loadPosts, loadSetup, platformOf, ready, st, STATE, titleOf } from './store.js';
+import { blank, compose, fromPost, many } from './compose.js';
+import { accountsView, connect } from './connect.js';
+import { change as swapPage, count, glide, takeoff } from './motion.js';
+const view = document.getElementById('view');
 
-async function loadSetup() { S = await api('setup'); health(); }
-function health() {
-  const e = $('#health'), t = S.timer; e.className = '';
-  if (!ready()) { e.replaceChildren('Setup is not finished'); return; }
-  const old = t?.last && Date.now() - new Date(t.last) > 3 * 3600e3, bad = !t?.on || old || t.result === 'failure';
-  e.classList.toggle('bad', bad);
-  e.replaceChildren(!t?.on ? 'The timer is off' : !t.last ? 'The timer has not run yet' : `${old ? 'The timer is late. ' : ''}Timer ran ${ago(t.last)}${t.result === 'failure' ? ' and had an error' : ''}`);
+// ---------- frame ----------
+const logo = () => { const NS = 'http://www.w3.org/2000/svg', e = (n, a, ...c) => { const x = document.createElementNS(NS, n); for (const k in a) x.setAttribute(k, a[k]); x.append(...c); return x; }; return e('svg', { viewBox: '0 0 48 48', width: 36, height: 36, class: 'logo', 'aria-hidden': 'true' }, e('path', { class: 'ring', d: 'M33.4 14.6A14 14 0 1 0 38 25', pathLength: 1 }), e('path', { class: 'plane', d: 'M40.5 8.2 22 22.2l5.6 2.2 2.6 5.8z' })); };
+const health = h('a', { id: 'health', href: '#setup' });
+put(document.getElementById('nav'), h('a.brand', { href: '#home' }, logo(), h('span', {}, 'Social', h('br'), 'scheduler')), h('a.btn.gold', { href: '#new' }, icon('plus', 18), h('span', {}, 'New post')),
+  [['home', 'home', 'Overview'], ['schedule', 'calendar', 'Schedule'], ['many', 'layers', 'Add many'], ['accounts', 'people', 'Accounts'], ['setup', 'gear', 'Setup']].map(([v, i, l]) => h('a.item', { href: '#' + v, 'data-v': v }, icon(i), h('span', {}, l))), health);
+const moveNav = glide(document.getElementById('nav'), () => document.querySelector('#nav .on'));
+addEventListener('posted', e => takeoff(e.detail.length > 1 ? `${e.detail.length} posts are live` : 'It is live', titleOf(e.detail[0])));
+function paintHealth() {
+  const t = st.S.timer, old = t?.last && Date.now() - new Date(t.last) > 3 * 3600e3, bad = ready() && (!t?.on || old || t.result === 'failure');
+  health.className = bad ? 'bad' : ready() && t?.last ? 'good' : ''; put(health, h('i'), h('span', {}, !ready() ? 'Setup is not finished' : !t?.on ? 'The timer is off' : !t.last ? 'Timer is on, first run to come' : t.result === 'failure' ? 'The last run had an error' : `Timer ran ${ago(t.last)}`));
 }
+addEventListener('setup', paintHealth);
+
+// ---------- one post in a list ----------
+const run = (p, action, say, more) => async () => { const r = await api('act', { path: p.path, action, ...more }); toast(r.started === false ? say + ' GitHub did not start at once; it goes with the next timer run.' : say); await refresh(); };
+const change = p => { st.draft = fromPost(p, true); go('new'); }, again = p => { st.draft = fromPost(p, false); go('new'); };
+const where = p => p.targets.map(t => accName(t.account)).join(', ');
+function row(p, i = 0) {
+  const s = p.targets.map(t => t.status.state), waits = p.path?.startsWith('posts/') && s.every(x => x === 'waiting'), off = s.some(x => ['failed', 'check', 'skipped'].includes(x)), done = !p.path?.startsWith('posts/');
+  if (p.broken) return h('article.post.trouble', {}, h('span.ph', {}, icon('warn')), h('div.grow', {}, h('strong', {}, 'This post can’t be read'), h('p.why', {}, p.broken)), btn('Delete', run(p, 'delete', 'Deleted.'), { ic: 'trash' }));
+  const del = { label: 'Delete', ic: 'trash', bad: true, run: async () => { if (await ask({ title: 'Delete this post?', text: s.includes('live') ? 'It is removed from this list. On the account itself it stays.' : 'The text and the video are deleted here. This can’t be undone.', yes: 'Delete', bad: true })) await run(p, 'delete', 'Deleted.')(); } };
+  const redo = async () => { if (await ask(s.includes('check') ? { title: 'Did you look at the account?', text: 'It was not clear whether this went out. Post it again only if you can’t see it there.', yes: 'It is not there, post it' } : { title: 'Post it again?', text: `It goes to ${p.targets.filter(t => ['failed', 'check', 'skipped'].includes(t.status.state)).map(t => accName(t.account)).join(', ')} in a minute or two.`, yes: 'Post again' })) await run(p, 'again', 'Trying again in a minute or two.')(); };
+  const e = h('article.post' + (broken(p) ? '.trouble' : '') + (p.stopped ? '.off' : ''), { 'data-id': p.id }, h('time', { dateTime: p.at }, time(p.at), (done || broken(p)) && h('small', {}, new Date(p.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }))), p.thumb ? h('img', { src: p.thumb, alt: '' }) : h('span.ph', {}, icon(p.media.length ? 'play' : 'edit')),
+    h('div.grow', {}, h('strong.t', { title: p.text }, titleOf(p)), h('div.where', {}, p.stopped && h('span.st.stopped', {}, icon('pause', 14), 'stopped'), p.targets.map(t => { const c = [acc(t.account) ? face(acc(t.account), '.xs') : mark(platformOf(t.account), 16), h('span', {}, accName(t.account).replace(/^\S+ /, '') + (t.type === 'story' ? ' story' : '')), t.status.state !== 'waiting' && h('b', {}, STATE[t.status.state]), t.status.link && icon('external', 13)]; return t.status.link ? h('a.st.' + t.status.state, { href: t.status.link, target: '_blank', rel: 'noreferrer' }, c) : h('span.st.' + t.status.state, {}, c); })),
+      p.targets.filter(t => t.status.note).map(t => h('p.why' + (['failed', 'check'].includes(t.status.state) || t.status.tries ? '' : '.mild'), {}, p.targets.length > 1 && h('b', {}, accName(t.account) + ': '), t.status.note))),
+    h('div.acts', {}, off && btn('Post again', redo, { ic: 'again', cls: broken(p) ? '.main' : '' }), waits && btn('Change', () => change(p), { ic: 'edit' }), !s.includes('publishing') && menu([waits && { label: 'Post now', ic: 'send', run: async () => { if (await ask({ title: 'Post this now?', text: `It goes to ${where(p)} in a minute or two.`, yes: 'Post now' })) await run(p, 'now', 'Going out in a minute or two.')(); } }, waits && (p.stopped ? { label: 'Let it go out again', ic: 'play', run: run(p, 'resume', 'It will go out.') } : { label: 'Stop it', ic: 'pause', run: run(p, 'stop', 'Stopped. It stays here until you let it go.') }), { label: 'Make a copy', ic: 'copy', run: () => again(p) }, del], 'More for this post')));
+  e.style.setProperty('--n', Math.min(i, 12)); return e;
+}
+function notes() { // things that stop posts from going out
+  const { S } = st, p = st.posts, l = [], n = (text, action, bad) => l.push(h('div.note' + (bad ? '.bad' : ''), {}, icon(bad ? 'warn' : 'clock'), h('span.grow', {}, text), action));
+  if (p.settings.paused) n('Everything is paused. Nothing goes out until you start it again.', btn('Start again', async () => { await api('settings', { paused: false }); await refresh(); }, { cls: '.main' }));
+  if (!S.timer?.on) n('The timer on GitHub is off, so nothing goes out.', btn('Turn it on', async () => { await api('timer', { action: 'on' }); await loadSetup(); await refresh(); }, { cls: '.main' }), true);
+  else if (S.publicRepo && S.quietDays > 40) n(`GitHub turns timers off after 60 quiet days. Yours has been quiet for ${S.quietDays}.`, btn('Keep it on', async () => { await api('timer', { action: 'keep' }); await loadSetup(); await refresh(); }));
+  for (const k of Object.keys(p.problems)) n(`${accName(k)} has to be connected again. Its posts are kept and go out afterwards.`, h('a.btn', { href: '#accounts' }, 'Connect again'), true);
+  for (const a of S.accounts) if (a.until && !p.problems[a.key] && new Date(a.until) - Date.now() < 14 * 864e5) n(`The login of ${accName(a.key)} ends: ${dayName(a.until)}.`, h('a.btn', { href: '#accounts' }, 'Renew'));
+  return l;
+}
+const start = () => h('div.welcome', {}, logo(), h('h1', {}, 'Post everywhere, on time'), h('p', {}, 'Choose a video, write the text, pick a time. GitHub posts it for you, also when this computer is off.'), ready() ? btn('Connect your first account', connect, { cls: '.main.large' }) : h('a.btn.main.large', { href: '#setup' }, 'Start the setup'), h('small', {}, ready() ? 'Then you can plan your first post.' : 'Six steps, about 30 minutes, once. It runs on your computer and in your own GitHub. We keep nothing.'));
+
+// ---------- overview ----------
+let week = 0, ticking;
+async function home() {
+  if (!ready() || !st.S.accounts.length) return start(); const p = await loadPosts(), wait = p.waiting.filter(x => !x.broken && !x.stopped && !broken(x)), next = wait[0], bad = [...p.done, ...p.waiting].filter(broken), today = wait.filter(x => key(new Date(x.at)) === key(new Date())).length;
+  const m = new Date().toISOString().slice(0, 7), out = p.done.filter(x => x.at?.startsWith(m)).flatMap(x => x.targets).filter(t => t.status.state === 'live').length, left = next && h('b', {}, until(next.at)); clearInterval(ticking); if (next) ticking = setInterval(() => left.isConnected ? left.textContent = until(next.at) : clearInterval(ticking), 1000);
+  return h('div', {}, h('header', {}, h('div', {}, h('h1', {}, today ? `${today} post${today > 1 ? 's go' : ' goes'} out today` : wait.length ? 'Nothing more today' : 'Nothing is planned'), h('p.hint', {}, count(h('b'), wait.length), ' waiting in all, ', count(h('b'), out), ' went out this month')), btn(p.settings.paused ? 'Start again' : 'Pause everything', async () => { if (p.settings.paused || await ask({ title: 'Pause everything?', text: 'Nothing goes out until you start it again. Posts that are missed in between go out afterwards.', yes: 'Pause' })) { await api('settings', { paused: !p.settings.paused }); await refresh(); } }, { ic: p.settings.paused ? 'play' : 'pause' })), notes(),
+    bad.length > 0 && h('section', {}, h('h2', {}, bad.length > 1 ? `${bad.length} posts need you` : 'One post needs you'), bad.map(row)),
+    h('div.top', {}, next ? h('section.next', {}, next.thumb ? h('img', { src: next.thumb, alt: '' }) : h('span.ph', {}, icon('edit', 30)), h('div', {}, h('small', {}, 'Next in'), left, h('strong', {}, titleOf(next)), h('p', {}, `${dayName(next.at)}, ${time(next.at)}`), h('div.stack', {}, next.targets.map(t => mark(platformOf(t.account), 22))), h('div.row', {}, btn('Change', () => change(next), { ic: 'edit' }), h('a.btn.ghost', { href: '#schedule' }, 'See all')))) : h('section.next.none', {}, h('div', {}, h('strong', {}, 'Plan your next post'), h('p', {}, 'It takes a minute.'), h('a.btn.gold', { href: '#new' }, icon('plus', 18), 'New post'))),
+      h('section.card.accs2', {}, h('h2', {}, 'Accounts'), st.S.accounts.slice(0, 6).map(a => { const n = wait.filter(x => x.targets.some(t => t.account === a.key)); return h('div', {}, face(a), h('span.grow', {}, h('strong', {}, a.name), h('small' + (p.problems[a.key] ? '.bad' : ''), {}, p.problems[a.key] ? 'connect again' : n.length ? `${n.length} waiting, until ${new Date(n.at(-1).at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : 'nothing planned')), h('i.dot' + (p.problems[a.key] ? '.bad' : ''))); }), h('a.more', { href: '#accounts' }, st.S.accounts.length > 6 ? `All ${st.S.accounts.length} accounts` : 'Accounts and groups', icon('right', 16)))),
+    calendar(p, 'week'));
+}
+
+// ---------- calendar: a week or a month; posts can be pulled to another day ----------
+let month = 0;
+const newOn = d => { const x = new Date(d); x.setHours(19, 0, 0, 0); if (x < new Date()) x.setTime(Date.now() + 3600e3); st.draft = blank(x); go('new'); };
+function calendar(p, kind, keep = () => true) {
+  const box = h('section.calbox'), paint = dir => {
+    const now = new Date(), from = kind === 'week' ? addDays(weekStart(now), week * 7) : weekStart(new Date(now.getFullYear(), now.getMonth() + month, 1)), m = new Date(now.getFullYear(), now.getMonth() + month, 1), n = kind === 'week' ? 7 : Math.ceil((Math.round((new Date(m.getFullYear(), m.getMonth() + 1, 1) - from) / 864e5)) / 7) * 7, all = [...p.done, ...p.waiting].filter(x => x.at && keep(x)).sort((a, b) => a.at.localeCompare(b.at));
+    const title = kind === 'week' ? week === 0 ? 'This week' : week === 1 ? 'Next week' : `${from.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })} to ${addDays(from, 6).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })}` : m.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+    const turn = d => async () => { if (kind === 'week') week += d; else { month += d; const k = key(new Date(now.getFullYear(), now.getMonth() + month, 1)).slice(0, 7); if (p.months.includes(k) && !p.shown.includes(k)) { p.done.unshift(...(await api('posts?month=' + k)).done); p.shown.push(k); } } paint(d); };
+    const grid = h('div.grid.' + kind, {}, Array.from({ length: n }, (_, i) => { const d = addDays(from, i), k = key(d), l = all.filter(x => key(new Date(x.at)) === k), past = k < key(now);
+      const c = h('div.cell' + (k === key(now) ? '.today' : '') + (past ? '.past' : '') + (kind === 'month' && d.getMonth() !== m.getMonth() ? '.out' : ''), {}, h('div.dh', {}, h('span', {}, kind === 'week' && h('small', {}, d.toLocaleDateString(undefined, { weekday: 'short' })), h('b', {}, d.getDate())), !past && btn('', () => newOn(d), { cls: '.ghost.sq.add', ic: 'plus', title: 'New post on ' + d.toLocaleDateString(undefined, { day: 'numeric', month: 'long' }) })),
+        l.slice(0, kind === 'week' ? 6 : 3).map(x => { const fixed = !x.path.startsWith('posts/') || x.targets.some(t => t.status.state !== 'waiting'), e = h('button.ev' + (broken(x) ? '.trouble' : fixed ? '.done' : '') + (x.stopped ? '.off' : ''), { type: 'button', 'data-id': x.id, draggable: !fixed, onclick: () => details(x), title: titleOf(x) }, kind === 'week' && x.thumb && h('img', { src: x.thumb, alt: '' }), h('span', {}, h('b', {}, time(x.at)), h('span', {}, titleOf(x)), kind === 'week' && h('span.stack', {}, x.targets.map(t => mark(platformOf(t.account), 14)))));
+          e.ondragstart = v => { v.dataTransfer.setData('text/plain', x.path); v.dataTransfer.effectAllowed = 'move'; box.classList.add('drag'); }; e.ondragend = () => box.classList.remove('drag'); return e; }), l.length > (kind === 'week' ? 6 : 3) && h('a.more', { href: '#schedule' }, `${l.length - (kind === 'week' ? 6 : 3)} more`));
+      if (!past) { c.ondragover = v => { v.preventDefault(); c.classList.add('over'); }; c.ondragleave = v => { if (!c.contains(v.relatedTarget)) c.classList.remove('over'); }; c.ondrop = async v => { v.preventDefault(); c.classList.remove('over'); const x = all.find(z => z.path === v.dataTransfer.getData('text/plain')); if (!x || key(new Date(x.at)) === k) return; const at = new Date(x.at); at.setFullYear(d.getFullYear(), d.getMonth(), d.getDate()); try { await run(x, 'move', `Moved to ${dayName(at)}.`, { at: at.toISOString() })(); } catch (e) { toast(e.message, true); } }; } return c; }));
+    put(box, h('div.calbar', {}, h('h2', {}, title), h('div.row', {}, btn('', turn(-1), { cls: '.sq', ic: 'left', title: 'Before' }), (kind === 'week' ? week : month) !== 0 && btn('Today', () => { week = month = 0; paint(-1); }), btn('', turn(1), { cls: '.sq', ic: 'right', title: 'After' }))), kind === 'month' && h('div.names', {}, weekdays('short').map(x => h('b', {}, x))), h('div.scroll', {}, grid)); if (dir && !calm) grid.animate([{ opacity: 0, transform: `translateX(${dir * 24}px)` }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }; paint(); return box;
+}
+function details(p) { const d = sheet(`${dayName(p.at)}, ${time(p.at)}`, h('div.one', {}, row(p)), p.text && h('p.full', {}, p.text)); addEventListener('hashchange', () => d.close(), { once: true }); addEventListener('refreshed', () => d.close(), { once: true }); }
 
 // ---------- schedule ----------
-async function queue() {
-  if (!ready() || !S.accounts.length) return h('div', {}, h('h1', {}, 'Post everywhere, on time'), h('p', {}, 'Choose a video, write the text, pick the time. GitHub posts it for you, also when this computer is off.'), h('p', {}, ready() ? 'Connect your first account to begin.' : 'There are a few steps to do once.'), h('a.btn.main', { href: ready() ? '#accounts' : '#setup' }, ready() ? 'Connect an account' : 'Start the setup'));
-  posts = await api('posts');
-  const all = posts.done.concat(posts.waiting), need = all.filter(p => p.broken || p.targets.some(t => ['failed', 'check'].includes(t.status.state))), box = h('div');
-  const failing = Object.entries(posts.problems);
-  box.append(h('div.head', {}, h('div', {}, h('h1', {}, 'Schedule'), h('p.quiet', {}, `${posts.waiting.length} waiting. Times are in ${Intl.DateTimeFormat().resolvedOptions().timeZone}.`)),
-    h('div.row', {}, btn(posts.settings.paused ? 'Start posting again' : 'Pause everything', async () => { await api('settings', { paused: !posts.settings.paused }); show(); }), btn('Refresh', show))));
-  if (posts.settings.paused) box.append(h('div.note', {}, h('p', {}, 'Everything is paused. Nothing goes out until you start it again.')));
-  if (!S.timer?.on) box.append(h('div.note.bad', {}, h('p', {}, 'The timer on GitHub is off, so nothing goes out.'), btn('Turn the timer on', async () => { await api('timer', { action: 'on' }); await loadSetup(); show(); })));
-  else if (S.publicRepo && S.quietDays > 40) box.append(h('div.note', {}, h('p', {}, `GitHub turns timers off after 60 quiet days. Yours has been quiet for ${S.quietDays}.`), btn('Keep it on', async () => { await api('timer', { action: 'keep' }); await loadSetup(); show(); })));
-  for (const [k, why] of failing) box.append(h('div.note.bad', {}, h('p', {}, `${accName(k)} has to be connected again. Its posts are kept and go out afterwards.`), h('p', {}, h('small', {}, why)), h('a.btn', { href: '#accounts' }, 'Connect again')));
-  for (const a of S.accounts) if (a.until && new Date(a.until) - Date.now() < 14 * 864e5) box.append(h('div.note', {}, h('p', {}, `The login of ${accName(a.key)} ends on ${day(a.until)}. Connect it again before that.`)));
-  if (need.length) box.append(h('h2', {}, 'Needs you'), ...need.map(row));
-  const rest = posts.waiting.filter(p => !need.includes(p)); let last;
-  if (!rest.length) box.append(h('p', {}, 'Nothing is waiting. ', h('a', { href: '#new' }, 'Schedule a post')));
-  for (const p of rest) { const d = day(p.at); if (d !== last) { const n = rest.filter(x => day(x.at) === d).length; box.append(h('div.day', {}, d, h('small', {}, `${n} post${n > 1 ? 's' : ''}`))); last = d; } box.append(row(p)); }
-  const done = posts.done.filter(p => !need.includes(p)).reverse();
-  if (done.length || posts.months.length) { const list = h('div', {}, done.map(row)); box.append(h('h2', {}, 'Already out'), list, h('div.row', {}, posts.months.filter(m => !posts.shown.includes(m)).map(m => btn(new Date(m + '-02').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), async b => { list.append(...(await api('posts?month=' + m)).done.reverse().map(row)); b.remove(); }, '.small')))); }
-  return box;
-}
-const act = (p, action, say) => async () => { const r = await api('act', { path: p.path, action }); toast(r.started === false ? say + ' GitHub did not start at once; it goes out with the next timer run.' : say); show(); };
-function row(p) {
-  if (p.broken) return h('div.post', {}, h('time', {}, '?'), h('span.pic'), h('div', {}, 'This post can’t be read'), h('div.acts', {}, btn('Delete', act(p, 'delete', 'Deleted.'), '.small.bad')), h('p.why', {}, p.broken));
-  const st = p.targets.map(t => t.status.state), waiting = st.every(s => s === 'waiting'), bad = st.some(s => ['failed', 'check', 'skipped'].includes(s)), past = !p.path.startsWith('posts/');
-  const notes = p.targets.filter(t => t.status.note), when = bad || past ? new Date(p.at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + ' ' : '';
-  const title = p.text.trim().split('\n')[0] || p.targets.find(t => t.options?.title)?.options.title || p.media[0]?.name || 'No text';
-  return h('div.post' + (p.stopped ? '.off' : ''), { },
-    h('time', { dateTime: p.at }, when, clock(p.at)), p.thumb ? h('img.pic', { src: p.thumb, alt: '' }) : h('span.pic', {}, p.media.length ? p.media[0].kind : 'text'),
-    h('div', {}, h('div.t', { title: p.text }, title), h('div.chips', {}, p.stopped && h('span.chip.stopped', {}, 'stopped'), p.targets.map(t => t.status.link ? h('a.chip.' + t.status.state, { href: t.status.link, target: '_blank', rel: 'noreferrer' }, `${accName(t.account)}${t.type === 'story' ? ' story' : ''}: ${STATE[t.status.state]}`) : h('span.chip.' + t.status.state, {}, `${accName(t.account)}${t.type === 'story' ? ' story' : ''}: ${STATE[t.status.state]}`)))),
-    h('div.acts', {},
-      waiting && !past && [btn('Edit', () => { draft = fromPost(p, true); location.hash = '#new'; }, '.small'), btn('Post now', () => confirmBtn(`Post this now on ${p.targets.map(t => accName(t.account)).join(', ')}?`) && act(p, 'now', 'Going out in a minute or two.')(), '.small'), btn(p.stopped ? 'Resume' : 'Stop', act(p, p.stopped ? 'resume' : 'stop', p.stopped ? 'It will go out.' : 'Stopped.'), '.small')],
-      bad && btn('Post again', () => confirmBtn(st.includes('check') ? 'Have you looked at the account, and the post is not there?' : 'Post it again now?') && act(p, 'again', 'Trying again in a minute or two.')(), '.small'),
-      (bad || past) && btn('Copy', () => { draft = fromPost(p, false); location.hash = '#new'; }, '.small'),
-      !st.includes('publishing') && btn('Delete', () => confirmBtn(st.includes('live') ? 'Remove this from the list? It stays on the account itself.' : 'Delete this post? Its video is deleted here too.') && act(p, 'delete', 'Deleted.')(), '.small.bad')),
-    notes.map(t => h('p.why' + (['failed', 'check'].includes(t.status.state) || t.status.tries ? '' : '.mild'), {}, `${accName(t.account)}: ${t.status.note}`)));
-}
-const confirmBtn = m => window.confirm(m);
-
-// ---------- one post ----------
-const nextHour = () => { const d = new Date(Date.now() + 3600e3); d.setMinutes(0, 0, 0); return d; };
-const blank = () => ({ at: nextHour().toISOString(), text: '', media: [], sound: { mode: 'keep' }, targets: {}, skipAfterHours: '' });
-function fromPost(p, same) {
-  const d = { ...blank(), at: same || new Date(p.at) > new Date() ? p.at : nextHour().toISOString(), text: p.text, media: structuredClone(p.media), sound: { ...p.sound }, thumb: p.thumb, skipAfterHours: p.skipAfterHours || '' };
-  for (const t of p.targets) (d.targets[t.account] ??= []).push({ type: t.type, text: t.text, options: structuredClone(t.options || {}) });
-  if (same) { d.path = p.path; d.sha = p.sha; } return d;
-}
-const toPost = d => ({ at: d.at, text: d.text, media: d.media.map(({ url0, file, ...m }) => m), sound: d.sound, thumb: d.thumb, skipAfterHours: d.skipAfterHours, targets: Object.entries(d.targets).flatMap(([account, list]) => list.map(t => ({ account, type: t.type, text: t.text, options: t.options }))) });
-
-function send(file, onstep) { // straight from the browser to this computer's scheduler, then into your private repo
-  return new Promise((ok, no) => { const x = new XMLHttpRequest(); x.open('POST', '/api/media'); x.setRequestHeader('x-key', KEY); x.setRequestHeader('x-name', encodeURIComponent(file.name)); busy++;
-    x.upload.onprogress = e => onstep?.(e.loaded / e.total); x.onloadend = () => { busy--; let j = {}; try { j = JSON.parse(x.responseText); } catch {} x.status === 200 ? ok(j) : no(new Error(j.error || 'The upload stopped. Try again.')); }; x.send(file); });
-}
-async function look(file) { // length, size and a small picture for the list
-  const url = URL.createObjectURL(file), shrink = (el, w, hh) => { const c = document.createElement('canvas'); c.width = 132; c.height = 174; const s = Math.max(132 / w, 174 / hh); c.getContext('2d').drawImage(el, (132 - w * s) / 2, (174 - hh * s) / 2, w * s, hh * s); return c.toDataURL('image/jpeg', .72); };
-  try {
-    if (file.type.startsWith('image/')) { const i = new Image(); i.src = url; await i.decode(); return { url0: url, width: i.naturalWidth, height: i.naturalHeight, thumb: shrink(i, i.naturalWidth, i.naturalHeight) }; }
-    const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
-    const wait = n => new Promise((ok, no) => { v.addEventListener(n, ok, { once: true }); v.addEventListener('error', no, { once: true }); setTimeout(no, 8000); });
-    await wait('loadeddata'); const info = { url0: url, seconds: v.duration, width: v.videoWidth, height: v.videoHeight }; v.currentTime = Math.min(1, v.duration / 3); await wait('seeked'); return { ...info, thumb: shrink(v, v.videoWidth, v.videoHeight) };
-  } catch { return { url0: url }; }
-}
-const picker = (label, hint, accept, multiple, got) => { const i = h('input', { type: 'file', accept, multiple, onchange: () => { got([...i.files]); i.value = ''; } }), l = h('label.drop', {}, h('strong', {}, label), h('br'), h('small', {}, hint), i); l.ondragover = e => { e.preventDefault(); l.classList.add('over'); }; l.ondragleave = () => l.classList.remove('over'); l.ondrop = e => { e.preventDefault(); l.classList.remove('over'); got([...e.dataTransfer.files].slice(0, multiple ? 99 : 1)); }; return l; };
-const field = (label, input, help) => h('label.f', {}, h('span', {}, label), input, help && h('small', {}, help));
-const tick = (label, checked, on) => h('label.c', {}, h('input', { type: 'checkbox', checked, onchange: e => on(e.target.checked) }), label);
-const pick = (list, value, on) => { const s = h('select', { onchange: () => on(s.value) }, list.map(([v, l]) => h('option', { value: v }, l))); s.value = value ?? list[0]?.[0] ?? ''; return s; };
-
-function compose() {
-  if (!S.accounts?.length) return queue();
-  const d = draft ||= blank(), files = h('div'), sound = h('div'), accs = h('div'), err = h('p.err', { role: 'alert' }), side = h('div.side');
-  const paintSide = () => { const m = d.media[0], src = m && (m.url0 || m.url || (m.asset && `/media/${m.asset}?k=${KEY}`)); put(side, h('h3', {}, 'Preview'), m ? (m.kind === 'video' ? h('video.preview', { src, controls: true, playsInline: true }) : h('img.preview', { src, alt: '' })) : h('p.quiet', {}, 'Your video or picture shows here.'), h('div.cap', {}, d.text)); };
-  const cap = () => { const c = side.querySelector('.cap'); if (c) c.textContent = d.text; };
-  const paintFiles = () => { files.replaceChildren(...d.media.map((m, i) => h('div.file', {}, h('span', {}, m.name || m.url), m.pct != null && h('progress', { value: m.pct, max: 1 }), i > 0 && btn('Move up', () => { d.media.splice(i - 1, 0, d.media.splice(i, 1)[0]); paintFiles(); }, '.small'), btn('Remove', () => { d.media.splice(i, 1); if (!i) d.thumb = d.media[0]?.thumb0; all(); }, '.small')))); };
-  const add = async list => { err.textContent = ''; await Promise.all(list.map(async f => { const m = { kind: f.type.split('/')[0], name: f.name, pct: 0 }; d.media.push(m); all(); const { thumb, ...info } = await look(f); Object.assign(m, info); m.thumb0 = thumb; if (d.media[0] === m) d.thumb = thumb; paintSide(); fit(); try { const r = await send(f, x => { m.pct = x; const bar = files.querySelectorAll('progress')[d.media.filter(z => z.pct != null).indexOf(m)]; if (bar) bar.value = x; }); Object.assign(m, { asset: r.asset, size: r.size, kind: r.kind }); } catch (e) { d.media.splice(d.media.indexOf(m), 1); err.textContent = `${f.name}: ${e.message}`; } delete m.pct; paintFiles(); })); all(); };
-  const link = h('input', { type: 'url', placeholder: 'https://…/video.mp4' });
-
-  const paintSound = () => {
-    const s = d.sound, video = d.media.some(m => m.kind === 'video'); sound.hidden = !video; if (!video) return;
-    const vol = (label, k) => h('label.f', {}, h('span', {}, `${label}: `, h('output', {}, `${s[k] ?? 100}%`)), h('input', { type: 'range', min: 0, max: 200, step: 5, value: s[k] ?? 100, oninput: e => { s[k] = +e.target.value; e.target.previousSibling.querySelector('output').textContent = e.target.value + '%'; } }));
-    put(sound, h('h2', {}, 'Sound'), field('What should people hear?', pick([['keep', 'The video’s own sound'], ['mute', 'No sound (mute)'], ['replace', 'My song instead of the video’s sound'], ['mix', 'My song together with the video’s sound']], s.mode, v => { s.mode = v; paintSound(); })),
-      s.mode === 'mute' && h('p', {}, h('small', {}, 'Good when you want to add a song by hand in the app afterwards.')),
-      ['replace', 'mix'].includes(s.mode) && h('div.panel', {}, s.asset ? h('div.file', {}, h('span', {}, s.name), btn('Change', () => { delete s.asset; paintSound(); }, '.small')) : picker('Choose the song', 'mp3, m4a or wav', 'audio/*,.mp3,.m4a,.wav', false, async ([f]) => { if (!f) return; const bar = h('progress', { max: 1, value: 0 }); sound.querySelector('.drop').replaceWith(bar); try { const r = await send(f, x => bar.value = x); Object.assign(s, { asset: r.asset, name: f.name }); } catch (e) { err.textContent = e.message; } paintSound(); }),
-        h('p', {}, h('small', {}, 'Use only music you are allowed to use. The platforms can mute or block a post with someone else’s song.')),
-        field('Start the song at second', h('input', { type: 'number', min: 0, step: .5, value: s.start || 0, oninput: e => s.start = +e.target.value })), vol('Song volume', 'volume'), s.mode === 'mix' && vol('Video volume', 'originalVolume'), tick('Fade out at the end', s.fade !== false, v => s.fade = v)));
-  };
-  const fit = () => { // choose the kind of post that suits the files
-    const v = d.media.filter(m => m.kind === 'video').length, n = d.media.length;
-    for (const [k, list] of Object.entries(d.targets)) for (const t of list) { const T = P[acc(k)?.platform]?.types; if (!T) continue; const ok = x => n >= x.media[0] && n <= x.media[1] && d.media.every(m => x.kinds.includes(m.kind)); if (!T[t.type] || !ok(T[t.type])) { const y = Object.keys(T).find(x => ok(T[x])); if (y) t.type = y; } } void v;
-  };
-  const paintAccs = () => accs.replaceChildren(h('h2', {}, 'Where'), ...S.accounts.map(a => {
-    const pf = P[a.platform], list = d.targets[a.key];
-    return h('div.acc', {}, tick(`${pf.name} ${a.name}`, !!list, v => { if (v) { d.targets[a.key] = [{ type: Object.keys(pf.types)[0], options: {} }]; fit(); } else delete d.targets[a.key]; paintAccs(); }),
-      list && h('div.in', {}, list.map((t, i) => h('div', {}, h('div.row', {}, Object.keys(pf.types).length > 1 && field('Kind of post', pick(Object.entries(pf.types).map(([k, x]) => [k, x.label]), t.type, v => { t.type = v; paintAccs(); })), list.length > 1 && btn('Remove', () => { list.splice(i, 1); paintAccs(); }, '.small')), options(a, pf, t))),
-        pf.types.story && !list.some(t => t.type === 'story') && d.media.length === 1 && btn('Also post it as a story', () => { list.push({ type: 'story', options: {} }); paintAccs(); }, '.small')));
-  }));
-  function options(a, pf, t) {
-    const o = t.options, mine = Object.entries(pf.options).filter(([, x]) => !x.types || x.types.includes(t.type)), first = mine.filter(([, x]) => x.needed), more = mine.filter(([, x]) => !x.needed);
-    const one = ([k, x]) => {
-      if (x.kind === 'yesno') return tick(x.label, o[k] ?? x.start ?? false, v => o[k] = v);
-      if (x.kind === 'choice') return field(x.label, pick(x.choices, o[k] ?? x.start, v => o[k] = v), x.help);
-      if (x.kind === 'long') return field(x.label, h('textarea', { value: o[k] || '', oninput: e => o[k] = e.target.value }), x.help);
-      if (x.kind === 'number') return field(x.label, h('input', { type: 'number', min: 0, step: .1, value: o[k] !== undefined ? o[k] / (x.scale || 1) : '', oninput: e => o[k] = e.target.value === '' ? undefined : Math.round(e.target.value * (x.scale || 1)) }), x.help);
-      if (x.kind === 'file') { const b = h('div.f', {}, h('span', {}, x.label)), paint = () => put(b, h('span', {}, x.label), o[k] ? h('div.file', {}, h('span', {}, o[k].name), btn('Remove', () => { delete o[k]; paint(); }, '.small')) : h('input', { type: 'file', accept: 'image/*', onchange: async e => { try { const r = await send(e.target.files[0]); o[k] = { asset: r.asset, name: r.name }; paint(); } catch (y) { err.textContent = y.message; } } }), x.help && h('small', {}, x.help)); paint(); return b; }
-      if (x.kind === 'playlist') { const s = h('select', { onchange: () => o[k] = s.value }, h('option', { value: '' }, 'None'), o[k] && h('option', { value: o[k] }, 'Chosen playlist')); s.value = o[k] || ''; api('playlists?account=' + a.key).then(l => { s.replaceChildren(h('option', { value: '' }, 'None'), ...Object.values(l).map(p => h('option', { value: p.id }, p.name))); s.value = o[k] || ''; }).catch(() => {}); return field(x.label, s); }
-      if (x.kind === 'song') return song(a, o, k, x);
-      return field(x.label, h('input', { value: Array.isArray(o[k]) ? o[k].join(', ') : o[k] || '', oninput: e => o[k] = e.target.value }), x.help);
-    };
-    return h('div', {}, first.map(one), h('details', { open: t.open, ontoggle: e => t.open = e.target.open }, h('summary', {}, 'More options'), field('Different text for this account', h('textarea', { value: t.text || '', placeholder: 'Leave empty to use the text above', oninput: e => t.text = e.target.value })), more.map(one)));
-  }
-  function song(a, o, k, x) {
-    const b = h('div.f'), paint = found => {
-      const s = o[k], q = h('input', { type: 'search', placeholder: 'Song or artist' });
-      const find = async () => { const list = Object.values(await api(`songs?account=${a.key}&q=${encodeURIComponent(q.value)}`)); paint(list); };
-      q.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); find().catch(y => err.textContent = y.message); } };
-      put(b, h('span', {}, x.label), s ? h('div', {}, h('div.file', {}, h('span', {}, s.title), btn('Remove', () => { delete o[k]; paint(); }, '.small')), h('div.two', {}, field('Song volume, 1 to 100', h('input', { type: 'number', min: 1, max: 100, value: s.volume, oninput: e => s.volume = +e.target.value })), field('Video volume, 0 to 100', h('input', { type: 'number', min: 0, max: 100, value: s.originalVolume, oninput: e => s.originalVolume = +e.target.value })))) : h('div.row', {}, h('div', {}, q), btn('Search', find, '.small')),
-        found && !s ? h('div.songs', {}, found.length ? found.map(m => h('div', {}, h('span', {}, m.title, h('br'), h('small', {}, m.artist)), m.preview && h('audio', { src: m.preview, controls: true, preload: 'none' }), btn('Use', () => { o[k] = { id: m.id, title: `${m.title}${m.artist ? ', ' + m.artist : ''}`, volume: 100, originalVolume: 0 }; paint(); }, '.small'))) : h('div', {}, 'Nothing found. Instagram gives apps only part of its music.')) : '', h('small', {}, x.help));
-    }; paint(); return b;
-  }
-  const all = () => { fit(); paintFiles(); paintSound(); paintAccs(); paintSide(); };
-  all();
-  const save = async stay => { err.textContent = ''; if (d.media.some(m => m.pct != null)) throw new Error('Wait until the upload is finished.'); const p = toPost(d); if (d.path) await api('edit', { path: d.path, sha: d.sha, post: p }); else await api('posts', { posts: [p] }); toast(new Date(d.at) < new Date() ? 'Saved. The time has passed, so it goes out with the next timer run.' : `Scheduled for ${day(d.at)}, ${clock(d.at)}.`); draft = stay ? { ...blank(), at: d.at, targets: Object.fromEntries(Object.entries(d.targets).map(([k, l]) => [k, l.map(t => ({ type: t.type, options: Object.fromEntries(['privacy', 'category', 'shareToFeed', 'notify', 'kids', 'ai'].filter(x => t.options[x] !== undefined).map(x => [x, t.options[x]])) }))])) } : null; if (stay) show(); else location.hash = '#queue'; };
-  return h('div', {}, h('div.head', {}, h('h1', {}, d.path ? 'Change this post' : 'New post')), h('div.compose', {}, h('div', {},
-    picker('Drop a video or pictures here', 'or press to choose. mp4, mov, jpg, png, webp. Several pictures become a carousel.', 'video/mp4,video/quicktime,image/jpeg,image/png,image/webp', true, add), files,
-    h('details', {}, h('summary', {}, 'Use a link instead'), h('div.row', {}, h('div', {}, link), btn('Add link', () => { if (!/^https:\/\/\S+/.test(link.value)) throw new Error('The link has to start with https://'); d.media.push({ kind: /\.(jpe?g|png|webp)(\?|$)/i.test(link.value) ? 'image' : 'video', url: link.value, name: link.value.split('/').pop().slice(0, 80) }); link.value = ''; all(); }, '.small')), h('small', {}, 'It has to open the file itself, and still work on the day of posting.')),
-    h('br'), field('Text', h('textarea', { value: d.text, rows: 7, oninput: e => { d.text = e.target.value; cap(); } })), sound, accs,
-    h('h2', {}, 'When'), h('div.two', {}, field('Date and time', h('input', { type: 'datetime-local', value: local(d.at), onchange: e => d.at = iso(e.target.value) })), field('If it is missed, don’t post after this many hours', h('input', { type: 'number', min: 1, placeholder: 'Post it anyway', value: d.skipAfterHours, oninput: e => d.skipAfterHours = e.target.value }), 'Useful for things like New Year.')),
-    err, h('div.row', {}, btn(d.path ? 'Save changes' : 'Schedule', () => save(false), '.main'), !d.path && btn('Schedule and add another', () => save(true)), btn('Cancel', () => { draft = null; location.hash = '#queue'; }))), side));
-}
-
-// ---------- many posts ----------
-let bulk;
-function many() {
-  if (!S.accounts?.length) return queue();
-  const b = bulk ||= { times: '13:00, 19:00', from: local(Date.now() + 864e5).slice(0, 10), items: [], on: {} }, list = h('div'), err = h('p.err', { role: 'alert' });
-  const taken = new Set((posts?.waiting || []).map(p => local(p.at)));
-  const slots = n => { const t = b.times.split(/[,\s]+/).filter(x => /^\d{1,2}:\d\d$/.test(x)).map(x => x.padStart(5, '0')).sort(), out = []; if (!t.length) throw new Error('Write the times like 13:00, 19:00'); for (let i = 0; out.length < n && i < 1500; i++) { const d = new Date(b.from + 'T12:00'); d.setDate(d.getDate() + i); for (const x of t) { const v = local(d).slice(0, 10) + 'T' + x; if (out.length < n && new Date(v) > new Date() && !taken.has(v)) out.push(v); } } return out; };
-  const spread = () => { try { const s = slots(b.items.length); b.items.forEach((x, i) => x.at = s[i]); err.textContent = ''; } catch (e) { err.textContent = e.message; } paint(); };
-  const paint = () => list.replaceChildren(...b.items.map((x, i) => h('div.many', {}, x.thumb ? h('img.pic', { src: x.thumb, alt: '' }) : h('span.pic'), h('div', {}, h('small', {}, x.name), h('textarea', { value: x.text, placeholder: 'Text', 'aria-label': 'Text for ' + x.name, oninput: e => x.text = e.target.value }), Object.keys(b.on).some(k => acc(k)?.platform === 'youtube') && h('input', { value: x.title || '', placeholder: 'YouTube title', 'aria-label': 'YouTube title', oninput: e => x.title = e.target.value })), h('input', { type: 'datetime-local', value: x.at, 'aria-label': 'Time', onchange: e => x.at = e.target.value }), x.pct != null ? h('progress', { value: x.pct, max: 1 }) : x.error ? h('span.err', {}, x.error) : btn('Remove', () => { b.items.splice(i, 1); paint(); }, '.small'))));
-  const add = async files => { const fresh = files.filter(f => f.type.startsWith('video/')).map(f => ({ f, name: f.name, text: '', pct: 0 })); b.items.push(...fresh); spread(); for (const x of fresh) { const { url0, thumb, ...info } = await look(x.f); URL.revokeObjectURL(url0); Object.assign(x, { thumb, info }); paint(); try { const r = await send(x.f, v => { x.pct = v; const bar = list.children[b.items.indexOf(x)]?.querySelector('progress'); if (bar) bar.value = v; }); x.media = { kind: 'video', asset: r.asset, size: r.size, name: x.name, ...info }; } catch (e) { x.error = e.message; } delete x.pct; delete x.f; paint(); } };
-  paint();
-  return h('div', {}, h('h1', {}, 'Add many'), h('p.quiet', {}, 'Choose all your videos at once. Each becomes its own post and takes the next free time. There is no limit on how many you add.'),
-    h('div.two', {}, field('Start on', h('input', { type: 'date', value: b.from, onchange: e => { b.from = e.target.value; spread(); } })), field('Times on each day', h('input', { value: b.times, onchange: e => { b.times = e.target.value; spread(); } }), 'With commas, 24 hour clock.')),
-    h('h2', {}, 'Where'), S.accounts.map(a => tick(`${P[a.platform].name} ${a.name}`, !!b.on[a.key], v => { v ? b.on[a.key] = 1 : delete b.on[a.key]; paint(); })), h('br'),
-    picker('Drop your videos here', 'or press to choose', 'video/mp4,video/quicktime', true, add), list, h('div.compose', {}, h('div', {}, err, btn('Schedule all', async () => { err.textContent = ''; const x = b.items.filter(i => !i.error); if (!x.length) throw new Error('Choose your videos first.'); if (x.some(i => i.pct != null)) throw new Error('Wait until all uploads are finished.'); const r = await api('posts', { posts: x.map(i => ({ at: iso(i.at), text: i.text, media: [i.media], thumb: i.thumb, targets: Object.keys(b.on).map(k => ({ account: k, type: Object.keys(P[acc(k).platform].types)[0], options: acc(k).platform === 'youtube' ? { title: i.title } : {} })) })) }); bulk = null; toast(`${r.added} posts scheduled.`); location.hash = '#queue'; }, '.main'))));
-}
-
-// ---------- accounts ----------
-function accountsView() {
-  const inp = (type = 'text', ph = '') => h('input', { type, placeholder: ph, autocomplete: 'off', spellcheck: false }), id = inp(), sec = inp('password'), tok = inp('password'), cid = inp(), cs = inp('password');
-  if (!ready()) return h('div', {}, h('h1', {}, 'Accounts'), h('p', {}, 'Finish the first steps of the setup, then connect your accounts here.'), h('a.btn.main', { href: '#setup' }, 'Open the setup'));
-  return h('div', {}, h('h1', {}, 'Accounts'), h('p', {}, 'Connect as many as you like. Each login is kept in two places only: this computer, and GitHub’s locked secrets, which nobody can read back.'),
-    S.accounts.map(a => h('div.panel', {}, h('div.row', {}, h('strong', {}, `${P[a.platform].name} ${a.name}`), a.until && h('small', {}, `login ends ${day(a.until)}`), S.missing?.includes(a.name) && h('span.chip.failed', {}, 'missing on GitHub, connect again'), btn('Disconnect', async () => { if (!confirmBtn(`Disconnect ${a.name}? Its waiting posts stay, but don't go out.`)) return; await api('disconnect', { key: a.key }); await loadSetup(); show(); }, '.small.bad')), a.unsure && h('p', {}, h('small', {}, 'Connected without the app secret, so the end date of the login is not known.')), h('p.err'))),
-    h('h2', {}, 'Instagram and Facebook'), h('div.panel', {}, h('p', {}, 'Your Instagram has to be a professional account that is linked to a Facebook Page. You make a small app at Meta once; no review is needed for your own accounts.'),
-      h('details', {}, h('summary', {}, 'Show me the steps'), h('ol', {}, h('li', {}, 'Open ', h('a', { href: 'https://developers.facebook.com/apps', target: '_blank', rel: 'noreferrer' }, 'Meta for Developers'), ', press Create app, and choose the use cases for managing your Page and for Instagram with Facebook login.'), h('li', {}, 'Under App settings, Basic, copy the App ID and the App secret into the boxes below.'), h('li', {}, 'Open the ', h('a', { href: 'https://developers.facebook.com/tools/explorer/', target: '_blank', rel: 'noreferrer' }, 'Graph API Explorer'), ', choose your app, and add these permissions:'), h('pre', {}, 'pages_show_list, pages_read_engagement, pages_manage_posts, pages_manage_engagement, instagram_basic, instagram_content_publish, instagram_manage_comments'), h('li', {}, 'Press Generate access token, tick your Page and its Instagram account, and copy the token into the third box.'), h('li', {}, 'Publish the app (App mode: Live). Until then only you can see what it posts.'))),
-      field('App ID', id), field('App secret', sec, 'With it, the login lasts. Without it, it ends within hours.'), field('Access token', tok), h('p.err', { role: 'alert' }), btn('Connect Instagram and Facebook', async () => { const l = await api('connect/meta', { appId: id.value, appSecret: sec.value, token: tok.value }); id.value = sec.value = tok.value = ''; toast(`Connected: ${Object.values(l).map(a => a.name).join(', ')}`); await loadSetup(); show(); }, '.main')),
-    h('h2', {}, 'YouTube'), h('div.panel', {}, h('p', {}, S.google ? 'Your Google app is saved. Press Connect and choose the channel; do it once for each channel.' : 'You make a small app at Google once. After that, each channel is one press.'),
-      h('details', { open: !S.google }, h('summary', {}, S.google ? 'Use another Google app' : 'Steps'), h('ol', {}, h('li', {}, 'In the ', h('a', { href: 'https://console.cloud.google.com/projectcreate', target: '_blank', rel: 'noreferrer' }, 'Google Cloud console'), ', make a project.'), h('li', {}, 'Turn on the ', h('a', { href: 'https://console.cloud.google.com/apis/library/youtube.googleapis.com', target: '_blank', rel: 'noreferrer' }, 'YouTube Data API v3'), '.'), h('li', {}, 'Under ', h('a', { href: 'https://console.cloud.google.com/auth/overview', target: '_blank', rel: 'noreferrer' }, 'Google Auth Platform'), ', choose External, fill in the names, and add your own email as a test user.'), h('li', {}, 'Under Audience, press Publish app. If you leave it in Testing, Google ends the login every 7 days. If the button is grey, fill in the home page and privacy policy links under Branding first.'), h('li', {}, 'Under Clients, create a client of the kind Desktop app, and copy its two values here.')), field('Client ID', cid), field('Client secret', cs), h('p', {}, h('small', {}, 'Google will warn that the app is not verified. It is your own app: press Advanced, then continue.'))),
-      h('p.err', { role: 'alert' }), btn('Connect a YouTube channel', async () => { location.href = (await api('connect/google', { clientId: cid.value, clientSecret: cs.value })).url; }, '.main')));
+const look = { as: 'list', who: '', q: '' };
+async function schedule() {
+  if (!ready() || !st.S.accounts.length) return start(); const p = await loadPosts(), body = h('div'), q = input({ type: 'search', placeholder: 'Find a post', 'aria-label': 'Find a post', value: look.q, oninput: () => { look.q = q.value; paint(); } });
+  const g = groups(), keep = x => (!look.who || (g.find(y => 'g' + y.id === look.who)?.accounts || [look.who]).some(k => x.targets.some(t => t.account === k))) && (!look.q || (x.text + ' ' + titleOf(x)).toLowerCase().includes(look.q.toLowerCase()));
+  const paint = () => {
+    if (look.as === 'month') return put(body, calendar(p, 'month', keep)); const w = p.waiting.filter(x => x.broken || keep(x)), bad = [...p.done.filter(keep), ...w].filter(broken), rest = w.filter(x => !broken(x)), done = p.done.filter(x => !broken(x) && keep(x)).reverse(), days = Map.groupBy ? Map.groupBy(rest, x => key(new Date(x.at))) : rest.reduce((m, x) => { const k = key(new Date(x.at)); m.set(k, [...(m.get(k) || []), x]); return m; }, new Map()), old = h('div', {}, done.map(row));
+    let shown = 0; const list = h('div'), more = h('div.row.mid'), add = () => { const l = [...days.values()].slice(shown, shown += 20); list.append(...l.map(l => h('section', {}, h('h3.day', {}, dayName(l[0].at), h('small', {}, l.length > 1 ? `${l.length} posts` : '')), l.map(row)))); put(more, shown < days.size && btn('Show more days', add)); }; add();
+    put(body, bad.length > 0 && h('section', {}, h('h2', {}, 'Needs you'), bad.map(row)), rest.length ? list : h('div.empty', {}, icon('calendar', 34), h('h2', {}, look.q || look.who ? 'Nothing found' : 'Nothing is waiting'), !(look.q || look.who) && h('a.btn.main', { href: '#new' }, 'Plan a post')), more,
+      (done.length > 0 || p.months.length > 0) && h('section', {}, h('h2', {}, 'Already out'), old, h('div.row.mid', {}, p.months.filter(m => !p.shown.includes(m)).map(m => btn(new Date(m + '-02').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }), async b => { const l = (await api('posts?month=' + m)).done; p.done.unshift(...l); p.shown.push(m); old.append(...l.filter(keep).reverse().map(row)); b.remove(); })))));
+  }; paint();
+  return h('div', {}, h('header', {}, h('div', {}, h('h1', {}, 'Schedule'), h('p.hint', {}, `${p.waiting.length} waiting. Times: ${Intl.DateTimeFormat().resolvedOptions().timeZone.replace('_', ' ')}`))), notes(),
+    h('div.tools', {}, seg({ label: 'Show as', value: look.as, on: v => { look.as = v; paint(); }, options: [{ value: 'list', label: 'List' }, { value: 'month', label: 'Month' }] }), select({ label: 'Account', value: look.who, options: [['', 'All accounts'], ...g.map(x => ({ value: 'g' + x.id, label: x.name, hint: 'Group' })), ...st.S.accounts.map(a => ({ value: a.key, label: a.name, mark: a.platform }))], on: v => { look.who = v; paint(); } }), h('label.find', {}, icon('search', 18), q)), body);
 }
 
 // ---------- setup ----------
-function setupView() {
-  const s = S, owner = s.owner || 'you', tok = h('input', { type: 'password', placeholder: 'github_pat_…', autocomplete: 'off' });
-  const done = [s.gh === 'ok', s.gh === 'ok' && !!s.mine, !!s.dataRepo, s.runner, s.accounts.length > 0, !!s.timer?.on && !!s.timer.last], next = done.indexOf(false);
-  const step = (i, title, ...kids) => h('div.panel.step' + (done[i] ? '.done' : ''), {}, h('b', {}, done[i] ? '✓' : i + 1), h('div', {}, h('h3', {}, title), done[i] || i === next ? kids : null, h('p.err', { role: 'alert' })));
-  const again = btn('Check again', async () => { await loadSetup(); show(); }, '.small'), pat = `https://github.com/settings/personal-access-tokens/new?name=social-scheduler&description=${encodeURIComponent('Lets the timer read your posts')}&target_name=${owner}&expires_in=366&contents=write`;
-  return h('div', {}, h('h1', {}, 'Setup'), h('p.quiet', {}, next < 0 ? 'All done.' : `Step ${next + 1} of 6. You do this once.`),
-    step(0, 'Sign in to GitHub on this computer', !done[0] && [s.gh === 'install' ? h('p', {}, 'Install the GitHub tool from ', h('a', { href: 'https://cli.github.com', target: '_blank', rel: 'noreferrer' }, 'cli.github.com'), ', then run this in the Terminal:') : h('p', {}, 'Run this in the Terminal:'), h('pre', {}, 'gh auth login -s workflow'), again]),
-    step(1, 'Your own copy of the scheduler', done[1] ? h('p', {}, s.repo) : [h('p', {}, s.problem || `${s.repo} belongs to someone else. Make your own copy (a fork) and start from there:`), h('pre', {}, 'gh repo fork Bhadresh-Malankiya/social-scheduler --clone\ncd social-scheduler\nnpm start'), again]),
-    step(2, 'A private place for your posts', done[2] ? h('p', {}, s.dataRepo, '. Private: only you can open it.') : [h('p', {}, 'Your texts, videos and dates are kept in a second repo that only you can see. The public one never holds them.'), btn('Make the private repo', async () => { await api('data-repo', {}); await loadSetup(); show(); }, '.main')]),
-    step(3, 'Let the timer open that private place', h('ol', {}, h('li', {}, 'Open ', h('a', { href: pat, target: '_blank', rel: 'noreferrer' }, 'this GitHub page'), '. Most of it is filled in.'), h('li', {}, 'Under Repository access choose Only select repositories, and pick ', h('code', {}, s.dataRepo?.split('/')[1] || 'social-scheduler-data'), '. Nothing else.'), h('li', {}, 'Check that Permissions shows Contents: Read and write. Press Generate token and paste it here.')), field(done[3] ? 'New token, when the old one ends' : 'Token', tok), btn('Save the token', async () => { await api('runner', { token: tok.value }); tok.value = ''; toast('Saved in GitHub’s secrets.'); await loadSetup(); show(); }, done[3] ? '' : '.main')),
-    step(4, 'Connect your accounts', h('p', {}, s.accounts.length ? s.accounts.map(a => `${P[a.platform].name} ${a.name}`).join(', ') : 'Instagram, Facebook and YouTube.'), h('a.btn', { href: '#accounts' }, 'Open Accounts')),
-    step(5, 'Turn on the timer', s.publicRepo === false && h('p.note', {}, `${s.repo} is private. A timer every 15 minutes uses more than the free minutes GitHub gives private repos. Public repos are free.`), h('p', {}, s.timer?.on ? `It is on${s.timer.last ? `, and last ran ${ago(s.timer.last)}` : ''}. ` : 'In a copy, GitHub leaves timers off until you allow them. ', s.repo && h('a', { href: `https://github.com/${s.repo}/actions`, target: '_blank', rel: 'noreferrer' }, 'Open it on GitHub')), h('div.row', {}, !s.timer?.on && btn('Turn on', async () => { await api('timer', { action: 'on' }); await loadSetup(); show(); }, '.main'), s.timer?.on && btn('Run it now', async () => { await api('timer', { action: 'run' }); toast('Started. Press Check again in a minute.'); }), again)),
-    h('h2', {}, 'Settings'), settingsPanel(), h('h2', {}, 'Updates'), updatePanel());
-}
-function settingsPanel() {
-  const gap = h('input', { type: 'number', min: 0, max: 1440, value: posts?.settings.gapMinutes ?? 60 });
-  if (S.dataRepo && !posts) api('posts').then(p => { posts = p; gap.value = p.settings.gapMinutes; }).catch(() => {});
-  return h('div.panel', {}, field('Minutes between missed posts', gap, 'If the timer was off for a while, missed posts go out one after another with this pause on each account. Posts that are on time are never held back.'), h('p.err'), btn('Save', async () => { await api('settings', { gapMinutes: gap.value }); toast('Saved.'); }));
-}
-function updatePanel() {
-  const box = h('div.panel', {}, h('p', {}, 'New versions keep your posts, accounts and settings.'), h('p.err', { role: 'alert' }), btn('Look for a new version', async b => {
-    const u = await api('update'); if (!u.available) { toast('You have the newest version.'); return; }
-    b.replaceWith(btn('Update and restart', async () => { await api('update', {}); toast('Updated. Starting again…'); for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 700)); if (await fetch('/icon.svg').then(r => r.ok, () => false)) return location.reload(); } throw new Error('It did not come back. Run npm start in the Terminal.'); }, '.main')); toast('There is a new version.');
-  })); return box;
+async function setup() {
+  const s = st.S, tok = input({ type: 'password', placeholder: 'github_pat_…' }), done = [s.gh === 'ok', s.gh === 'ok' && !!s.mine, !!s.dataRepo, s.runner, s.accounts.length > 0, !!s.timer?.on && !!s.timer.last], at = done.indexOf(false);
+  if (s.dataRepo && !st.posts) await loadPosts().catch(() => {});
+  const again = () => btn('Check again', async () => { await loadSetup(); await refresh(); }, { ic: 'again' }), link = (href, t) => h('a', { href, target: '_blank', rel: 'noreferrer' }, t), cmd = t => h('div.copy', {}, h('code', {}, t), btn('Copy', async () => { await navigator.clipboard.writeText(t); toast('Copied. Paste it in the Terminal.'); }, { ic: 'copy' }));
+  const pat = `https://github.com/settings/personal-access-tokens/new?name=social-scheduler&description=${encodeURIComponent('Lets the timer read your posts')}&target_name=${s.owner || ''}&expires_in=366&contents=write`;
+  const token = [what('What is this token?', 'A token is a key made of letters. This one opens only your private repo with posts, nothing else in your GitHub. It is kept in GitHub’s locked secrets, where nobody can read it back.', ['https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/creating-a-personal-access-token', 'GitHub’s help on tokens'], ['https://github.com/settings/personal-access-tokens', 'Your tokens, to end one']),
+    h('a.btn', { href: pat, target: '_blank', rel: 'noreferrer' }, h('span', {}, 'Make the token at GitHub'), icon('external', 16)),
+    h('ol', {}, h('li', {}, 'Most of the page is filled in. Under Repository access choose Only select repositories, then pick ', h('code', {}, s.dataRepo?.split('/')[1] || 'social-scheduler-data'), ' and nothing else.'), h('li', {}, 'Check that Permissions shows Contents: Read and write.'), h('li', {}, 'Press Generate token, copy it, and paste it here.')), named('Token', tok), btn('Save the token', async () => { await api('runner', { token: tok.value }); tok.value = ''; toast('Saved in GitHub’s locked secrets.'); await loadSetup(); await refresh(); }, { cls: '.main', ic: 'key' })];
+  const step = (i, title, short, ...body) => h('section.card.setup' + (done[i] ? '.done' : i === at ? '.now' : ''), {}, h('b.num', {}, done[i] ? icon('check', 18) : i + 1), h('div.grow', {}, h('h3', {}, title), done[i] ? h('p.hint', {}, short) : i === at ? body : null, done[i] && links[i] && h('div.links', {}, links[i].map(l => web(...l))), done[i] && i === 3 && h('details', {}, h('summary', {}, icon('down', 18), 'Put in a new token'), h('div.more', {}, token)), err()));
+  const links = { 0: [['https://github.com/settings/profile', 'Your GitHub account']], 1: s.repo && [[`https://github.com/${s.repo}`, 'Open your copy']], 2: [[`https://github.com/${s.dataRepo}`, 'Open the private repo']], 3: [['https://github.com/settings/personal-access-tokens', 'Your tokens'], [`https://github.com/${s.repo}/settings/secrets/actions`, 'The locked secrets']], 4: [['#accounts', 'Accounts and groups']], 5: [[`https://github.com/${s.repo}/actions`, 'See every run']] };
+  const gap = st.posts?.settings.gapMinutes ?? 60; let g = gap;
+  return h('div.narrow', {}, h('header', {}, h('div', {}, h('h1', {}, 'Setup'), h('p.hint', {}, at < 0 ? 'Everything is ready. All of it is yours: we have no server and keep nothing.' : `Step ${at + 1} of 6. You do this once.`))), h('div.progress', {}, (() => { const i = h('i'); i.style.width = 100 * done.filter(Boolean).length / 6 + '%'; return i; })()),
+    step(0, 'Sign in to GitHub', 'This computer is signed in.', s.gh === 'install' && h('p', {}, 'First install the GitHub tool from ', link('https://cli.github.com', 'cli.github.com'), '.'), what('What is GitHub?', 'A free website that keeps files and can run small programs. It keeps your posts in a private place and sends them out on time, also when this computer is off. The free plan is enough.', ['https://github.com/signup', 'Make a free account'], ['https://cli.github.com', 'Get the GitHub tool gh']), h('p', {}, 'Run this in the Terminal. A browser opens, and you press Authorize:'), cmd('gh auth login -s workflow'), again()),
+    step(1, 'Your own copy of the scheduler', s.repo, what('What is a fork?', 'Your own copy of this scheduler in your GitHub account. Its timer works only for you. The copy is public, but your posts and logins are never in it.', ['https://github.com/Bhadresh-Malankiya/social-scheduler/fork', 'Fork it in the browser'], ['https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/working-with-forks/fork-a-repo', 'GitHub’s help on forks']), h('p', {}, s.problem || `${s.repo} belongs to someone else. Make your own copy, and start from there:`), cmd('gh repo fork Bhadresh-Malankiya/social-scheduler --clone && cd social-scheduler && npm start'), again()),
+    step(2, 'A private place for your posts', `${s.dataRepo}. Only you can open it.`, what('What is a private repo?', 'A folder at GitHub that only you can open. Your texts, videos and dates go in there. One press makes it; you don’t have to do anything at GitHub.', ['https://docs.github.com/en/repositories/creating-and-managing-repositories/about-repositories', 'GitHub’s help on repositories']), btn('Make the private repo', async () => { await api('data-repo', {}); await loadSetup(); await refresh(); }, { cls: '.main' })),
+    step(3, 'A key for the timer', 'The timer can open your private repo.', h('p', {}, 'The timer runs at GitHub and has to read your posts, so it needs its own key.'), token),
+    step(4, 'Connect your accounts', s.accounts.map(a => a.name).join(', '), what('What do I need?', 'For Instagram and Facebook: a professional Instagram account linked to a Facebook Page. For YouTube: a channel. You make a small app of your own at Meta or Google, and each step has the link.', ['https://developers.facebook.com/apps', 'Meta for Developers'], ['https://console.cloud.google.com', 'Google Cloud']), btn('Connect an account', connect, { cls: '.main', ic: 'plus' })),
+    step(5, 'Turn on the timer', s.timer?.last ? `It last ran ${ago(s.timer.last)}.` : '', what('What is the timer?', 'GitHub starts the scheduler every 15 minutes, looks for posts that are due, and sends them out. In public copies this is free.', [`https://github.com/${s.repo}/actions`, 'Open the Actions tab'], [`https://github.com/${s.repo}/actions/workflows/post.yml`, 'The timer itself']), s.publicRepo === false && h('p', {}, 'Your copy is private. Every 15 minutes uses more than GitHub’s free minutes there; public repos are free.'), !s.timer?.on ? h('p', {}, 'In a new copy, first open ', link(`https://github.com/${s.repo}/actions`, 'the Actions tab'), ' and allow workflows. Then press Turn on.') : h('p', {}, 'It is on. GitHub can take a while before the first run; you can also start it yourself.'), h('div.row', {}, !s.timer?.on ? btn('Turn on', async () => { await api('timer', { action: 'on' }); await loadSetup(); await refresh(); }, { cls: '.main' }) : btn('Run it now', async () => { await api('timer', { action: 'run' }); toast('Started. Check again in a minute.'); }, { cls: '.main', ic: 'play' }), again())),
+    s.dataRepo && [h('h2', {}, 'Settings'), h('section.card', {}, slider({ label: 'Pause between missed posts', max: 240, step: 15, value: gap, show: v => +v ? v < 60 ? `${v} min` : `${+(v / 60).toFixed(2)} h` : 'none', on: v => g = v }), h('p.hint', {}, 'If the timer was off for a while, missed posts go out one after another with this pause on each account. Posts that are on time are never held back.'), err(), h('div.row', {}, btn('Save', async () => { await api('settings', { gapMinutes: g }); await loadPosts(); toast('Saved.'); }), s.timer?.on && btn('Run the timer now', async () => { await api('timer', { action: 'run' }); toast('Started.'); }, { cls: '.ghost', ic: 'play' }), s.repo && h('a.btn.ghost', { href: `https://github.com/${s.repo}/actions`, target: '_blank', rel: 'noreferrer' }, 'See the runs', icon('external', 16))))],
+    s.mine && [h('h2', {}, 'New versions'), h('section.card', {}, h('p.hint', {}, 'An update keeps your posts, accounts and settings.'), err(), btn('Look for a new version', async b => { const u = await api('update'); if (!u.available) return toast('You have the newest version.'); b.replaceWith(btn('Update and restart', async () => { await api('update', {}); toast('Updated. Starting again…'); for (let i = 0; i < 40; i++) { await new Promise(r => setTimeout(r, 700)); if (await fetch('/icon.svg').then(r => r.ok, () => false)) return location.reload(); } throw new Error('It did not come back. Run npm start in the Terminal.'); }, { cls: '.main', ic: 'again' })); toast('There is a new version.'); }, { ic: 'again' }))]);
 }
 
-// ---------- pages ----------
-const views = { queue, new: compose, many, accounts: accountsView, setup: setupView };
-let turn = 0;
-async function show() {
-  const v = location.hash.slice(1) || 'queue', mine = ++turn; for (const a of document.querySelectorAll('nav [data-v]')) { a.classList.toggle('on', a.dataset.v === v); a.toggleAttribute('aria-current', a.dataset.v === v); }
-  try { const page = await (views[v] || queue)(); if (mine === turn) view.replaceChildren(page); } catch (e) { if (mine === turn) view.replaceChildren(h('div.note.bad', {}, h('p', {}, e.message), btn('Try again', () => location.reload()))); }
+// ---------- moving between pages ----------
+const needs = f => async () => { if (!ready() || !st.S.accounts.length) return start(); if (!st.posts) await loadPosts(); return f(); };
+const views = { home, schedule, new: needs(compose), many: needs(many), accounts: accountsView, setup };
+let turn = 0, now;
+const name = () => location.hash.slice(1).split('?')[0] || 'home';
+async function show(same) {
+  const v = name(), mine = ++turn; for (const a of document.querySelectorAll('#nav [data-v]')) { a.classList.toggle('on', a.dataset.v === v); a.dataset.v === v ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); }
+  let page; try { page = await (views[v] || home)(); } catch (e) { page = h('div.empty', {}, icon('warn', 34), h('h2', {}, 'That did not work'), h('p', {}, e.message), btn('Try again', () => show())); }
+  if (mine !== turn) return; const swap = () => { view.replaceChildren(page); view.classList.toggle('still', !!same); if (!same) scrollTo(0, 0); };
+  if (now === undefined || document.querySelector('dialog[open]')) swap(); else await swapPage(view, swap, same); moveNav(); now = v; dispatchEvent(new Event('refreshed'));
 }
-addEventListener('hashchange', () => { show(); scrollTo(0, 0); });
-addEventListener('beforeunload', e => { if (busy || draft?.media.length || bulk?.items.length) e.preventDefault(); });
-try { P = await api('platforms'); await loadSetup(); await show(); } catch (e) { view.replaceChildren(h('div.note.bad', {}, h('p', {}, e.message), h('button.btn', { onclick: () => location.reload() }, 'Try again'))); }
-setInterval(() => { if (!document.hidden) loadSetup().catch(() => {}); if (!document.hidden && !busy && ['', '#queue'].includes(location.hash)) show(); }, 90_000);
+const refresh = () => show(true);
+addEventListener('hashchange', () => show(name() === now));
+addEventListener('beforeunload', e => { if (uploads.n || st.draft?.media.length || st.bulk?.items.length) e.preventDefault(); });
+try { st.P = await api('platforms'); await loadSetup(); } catch (e) { put(view, h('div.empty', {}, icon('warn', 34), h('h2', {}, 'The page can’t start'), h('p', {}, e.message), btn('Try again', () => location.reload()))); throw e; }
+await show();
+setInterval(async () => { if (document.hidden || uploads.n) return; await loadSetup().catch(() => {}); if (['home', 'schedule'].includes(name()) && !document.querySelector(':popover-open:not(#toast), dialog[open]') && !view.querySelector('input:focus')) refresh(); }, 90_000);

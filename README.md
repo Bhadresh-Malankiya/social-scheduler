@@ -1,8 +1,14 @@
+<p align="center"><img src="site/icon.svg" width="84" alt=""></p>
+
 # Social scheduler
 
 Schedule posts for Instagram, Facebook and YouTube. Free, open source, and yours alone.
 
 You plan posts on a page that runs on your own computer. GitHub posts them at the right minute, also when your computer is off. There is no monthly plan and no limit on how many posts you keep waiting.
+
+**Run it on your own computer.** There is no website of ours to sign in to. Your logins, posts and videos stay on your computer and in your own GitHub. We have no server and keep nothing.
+
+![The overview: next post, accounts and the week](docs/images/overview.webp)
 
 ## What it does
 
@@ -10,7 +16,9 @@ You plan posts on a page that runs on your own computer. GitHub posts them at th
 - **Facebook Pages:** reels, photos, text, links and stories.
 - **YouTube:** videos and Shorts, with title, tags, category, playlist, thumbnail and visibility.
 - **Sound:** keep it, mute it, put your own song in its place, or mix the two with your own volumes and starting point.
-- **Many accounts** at once, with different text for each one if you like.
+- **Many accounts** at once, with different text for each one if you like. All your YouTube channels work with one Google app; each one is one press.
+- **Groups:** put accounts together once, then post to all of them with one press.
+- **A week and a month to look at:** pull a post to another day to move it.
 - **Add many:** drop 50 videos and they take the next free times by themselves.
 - **Missed posts** go out on the next run, one after another. For things like New Year you can say "not after 3 hours".
 - **Clear errors:** a post that did not go out is at the top with the reason. Post it again, change it, or delete it.
@@ -25,6 +33,8 @@ the page you plan on  →  texts, videos, dates     →   a timer every 15 minut
 ```
 
 The timer looks 16 minutes ahead and waits for the exact time, so posts are usually on the minute. When GitHub is very busy it can skip a run; those posts go out on the next one.
+
+![Writing a post, with a preview for each account](docs/images/post.webp)
 
 ## Set it up
 
@@ -62,7 +72,7 @@ Set up https://github.com/Bhadresh-Malankiya/social-scheduler for me.
 | Texts, videos and dates | Your private repo `social-scheduler-data` | Only you |
 | Log of the timer | Your fork, public | Everyone. It shows only post numbers such as `post 3f2a1c → instagram: live`. |
 
-There is no server of ours, no tracking, and not a single package from outside. More in [SECURITY.md](SECURITY.md).
+The page itself opens only on your computer (`127.0.0.1`). There is no server of ours, no tracking, and not a single package from outside. More in [SECURITY.md](SECURITY.md).
 
 ## Update
 

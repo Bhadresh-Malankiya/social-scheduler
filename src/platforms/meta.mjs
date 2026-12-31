@@ -40,6 +40,10 @@ export async function connect({ appId, appSecret, token, lasting }) {
   ]);
 }
 
+export async function picture(cred) { // the link to the account's profile picture; it changes often, so it is asked for again
+  if (cred.platform === 'instagram') return (await meta(`${GRAPH()}/${cred.id}?fields=profile_picture_url`, cred.token)).profile_picture_url;
+  return (await meta(`${GRAPH()}/${cred.id}/picture?redirect=0&type=large`, cred.token)).data?.url;
+}
 export async function searchSongs(cred, query, kind = 'music') {
   const r = await meta(`${GRAPH()}/ig_audio?` + form({ audio_type: kind, user_id: cred.id, search_query: query }), cred.token);
   return (r.data || []).map(a => ({ id: a.audio_id || a.id, title: a.title, artist: a.display_artist || a.ig_username || '', ms: a.duration_in_ms, preview: a.download_url }));

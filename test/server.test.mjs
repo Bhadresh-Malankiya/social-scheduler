@@ -37,14 +37,21 @@ test('setup: makes a private repo, refuses a public one, saves tokens only as se
 
 test('accounts: connect Meta and YouTube; the page never gets a token back', async () => {
   const m = await api('POST', 'connect/meta', { appId: '1', appSecret: 'app-secret-9', token: 'short-token' });
-  assert.equal(m.status, 200, m.error); assert.doesNotMatch(m.list, /page-token|app-secret/);
+  assert.equal(m.status, 200, m.error); assert.doesNotMatch(m.list, /page-token|app-secret/); assert.equal(secret('ACCOUNT_INSTAGRAM_IG'), null, 'nothing is saved before the choice');
+  assert.match((await api('POST', 'connect/meta/save', { pick: [] })).error, /at least one/); assert.doesNotMatch((await api('POST', 'connect/meta/save', { pick: [0, 1] })).list, /page-token/);
   assert.equal(JSON.parse(secret('ACCOUNT_INSTAGRAM_IG')).token, 'page-token-123456');
   const g = await api('POST', 'connect/google', { clientId: 'x.apps.googleusercontent.com', clientSecret: 'gsec-12345' }), u = new URL(g.url);
   assert.equal(u.searchParams.get('redirect_uri'), `http://127.0.0.1:${s.port}/oauth/google`); assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
-  assert.equal((await raw('GET', '/oauth/google?code=1&state=wrong')).status, 400);
-  const g2 = new URL((await api('POST', 'connect/google', {})).url); assert.equal((await raw('GET', `/oauth/google?code=1&state=${g2.searchParams.get('state')}`)).status, 200);
+  assert.match((await raw('GET', '/oauth/google?code=1&state=wrong')).headers.location, /problem=/);
+  const g2 = new URL((await api('POST', 'connect/google', {})).url); assert.match((await raw('GET', `/oauth/google?code=1&state=${g2.searchParams.get('state')}`)).headers.location, /connected=My\+Channel/);
   const setup = await api('GET', 'setup'); assert.equal(setup.accounts.length, 3); assert.doesNotMatch(setup.list, /token-1|gsec|good/);
   assert.equal(fs.statSync(path.join(dir, 'home/accounts.json')).mode & 0o777, 0o600);
+});
+
+test('profile pictures come through this computer, and only with the key', async () => {
+  const r = await raw('GET', `/face/ACCOUNT_INSTAGRAM_IG?k=${s.key}`); assert.equal(r.status, 200); assert.equal(r.headers['content-type'], 'image/png');
+  assert.equal((await raw('GET', '/face/ACCOUNT_INSTAGRAM_IG')).status, 403); assert.equal((await raw('GET', `/face/ACCOUNT_NOBODY?k=${s.key}`)).status, 400);
+  const n = w.hits.length; await raw('GET', `/face/ACCOUNT_INSTAGRAM_IG?k=${s.key}`); assert.equal(w.hits.length, n, 'asked for once');
 });
 
 test('posts: upload, add, edit, stop, post again, delete', async () => {
@@ -66,9 +73,22 @@ test('posts: upload, add, edit, stop, post again, delete', async () => {
   assert.equal((await api('POST', 'act', { path: '../settings.json', action: 'delete' })).status, 400);
 });
 
+test('several channels from one Google app, groups, and moving a post', async () => {
+  w.yt.channel = { id: 'UCsecond', title: 'Second Channel' };
+  const g = new URL((await api('POST', 'connect/google', {})).url); await raw('GET', `/oauth/google?code=1&state=${g.searchParams.get('state')}`);
+  const acc = (await api('GET', 'setup')).accounts, yt = acc.filter(a => a.platform === 'youtube').map(a => a.key); assert.equal(yt.length, 2);
+  assert.match((await api('POST', 'groups', { groups: [{ name: 'A', accounts: [] }] })).error, /at least one/); assert.match((await api('POST', 'groups', { groups: [{ name: 'A', accounts: yt }, { name: 'a', accounts: yt }] })).error, /two groups/);
+  assert.equal((await api('POST', 'groups', { groups: [{ name: 'Channels', accounts: [...yt, 'ACCOUNT_NOPE'] }] })).groups[0].accounts.length, 2);
+  await api('POST', 'settings', { paused: false }); assert.equal((await api('GET', 'posts')).settings.groups[0].name, 'Channels', 'other settings keep the groups');
+  await api('POST', 'posts', { posts: [{ at: '2027-06-01T07:30:00Z', text: 'Move me', media: [], targets: [{ account: 'ACCOUNT_FACEBOOK_PAGE', type: 'text' }] }] });
+  const p = (await api('GET', 'posts')).waiting[0]; assert.match((await api('POST', 'act', { path: p.path, action: 'move', at: '2020-01-01T00:00:00Z' })).error, /passed/);
+  await api('POST', 'act', { path: p.path, action: 'move', at: '2027-07-01T07:30:00.000Z' }); const n = (await api('GET', 'posts')).waiting; assert.equal(n.length, 1); assert.match(n[0].path, /20270701/);
+  await api('POST', 'act', { path: n[0].path, action: 'delete' }); await api('POST', 'disconnect', { key: yt[1] });
+});
+
 test('songs, playlists, settings, timer, disconnect', async () => {
   assert.match((await api('GET', 'songs?account=ACCOUNT_INSTAGRAM_IG&q=garba')).list, /Garba Night/);
-  await api('POST', 'settings', { gapMinutes: 30 }); assert.deepEqual((await api('GET', 'posts')).settings, { paused: false, gapMinutes: 30 });
+  await api('POST', 'settings', { gapMinutes: 30 }); assert.deepEqual((await api('GET', 'posts')).settings, { paused: false, gapMinutes: 30, groups: (await api('GET', 'posts')).settings.groups });
   w.workflows.state = 'disabled_inactivity'; assert.equal((await api('GET', 'setup')).timer.on, false); await api('POST', 'timer', { action: 'on' }); assert.equal((await api('GET', 'setup')).timer.on, true);
   await api('POST', 'disconnect', { key: 'ACCOUNT_FACEBOOK_PAGE' }); assert.equal(secret('ACCOUNT_FACEBOOK_PAGE'), null); assert.equal((await api('GET', 'setup')).accounts.length, 2);
 });

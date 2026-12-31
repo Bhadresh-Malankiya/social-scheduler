@@ -52,6 +52,7 @@ export async function world() {
         if (r.endsWith('/commits/main')) return json({ sha: '0'.repeat(40) });
       }
       if ((x = /^\/signed\/(\d+)$/.exec(p))) { const a = w.assets.get(+x[1]); res.writeHead(200, { 'Content-Type': a.name.endsWith('.jpg') ? 'image/jpeg' : 'video/mp4', 'Content-Length': a.bytes.length }); return res.end(a.bytes); }
+      if (p.startsWith('/pic/')) { const b = w.pic?.(p.slice(5)) || Buffer.from([137, 80, 78, 71]); res.writeHead(200, { 'Content-Type': 'image/png' }); return res.end(b); }
       if (p === '/user') return json({ login: 'me' });
       if (p === '/user/repos') { const n = 'me/' + JSON.parse(buf).name; w.repos.add(n); return json({ private: JSON.parse(buf).private, default_branch: 'main' }, 201); }
       // Meta
@@ -61,6 +62,8 @@ export async function world() {
         if (q === '/oauth/access_token') return json({ access_token: 'long-user-token' });
         if (q === '/debug_token') return json({ data: { expires_at: 0, data_access_expires_at: 1800000000 } });
         if (q === '/me/accounts') return json({ data: [{ id: 'PAGE', name: 'My Page', access_token: 'page-token-123456', instagram_business_account: { id: 'IG', username: 'myshop' } }] });
+        if (u.searchParams.get('fields') === 'profile_picture_url') return json({ profile_picture_url: `${w.url}/pic/ig-${q.slice(1)}` });
+        if (q.endsWith('/picture')) return json({ data: { url: `${w.url}/pic/fb-${q.split('/')[1]}` } });
         if (q === '/ig_audio') return json({ data: [{ audio_id: '77', title: 'Garba Night', display_artist: 'DJ', duration_in_ms: 60000 }] });
         if (q === '/IG/media' && m === 'GET') return json({ data: w.ig.media.slice().reverse() });
         if (q === '/IG/media') { const c = { id: id(), ...f }; w.ig.containers.set(c.id, c); return json({ id: c.id }); }
@@ -78,7 +81,7 @@ export async function world() {
       }
       // Google
       if (p === '/token') { if (f.refresh_token && f.refresh_token !== w.yt.refresh) return json({ error: 'invalid_grant', error_description: 'Token has been expired or revoked.' }, 400); return json({ access_token: 'yt-access', refresh_token: 'good', scope: 'https://www.googleapis.com/auth/youtube.force-ssl' }); }
-      if (p === '/youtube/v3/channels') return json({ items: [{ id: 'UCabc', snippet: { title: 'My Channel' } }] });
+      if (p === '/youtube/v3/channels') return json({ items: [{ id: w.yt.channel?.id || 'UCabc', snippet: { title: w.yt.channel?.title || 'My Channel', thumbnails: { medium: { url: `${w.url}/pic/yt-${w.yt.channel?.id || 'UCabc'}` } } } }] });
       if (p === '/youtube/v3/playlists') return json({ items: [{ id: 'PL1', snippet: { title: 'Reels' } }] });
       if (p === '/youtube/v3/playlistItems' && m === 'GET') return json({ items: w.yt.videos.map(v => ({ snippet: { title: v.snippet.title, publishedAt: v.at, resourceId: { videoId: v.id } } })) });
       if (p === '/upload/youtube/v3/videos') { const s = id(); w.yt.sessions.set(s, { meta: JSON.parse(buf), q: Object.fromEntries(u.searchParams) }); return json({}, 200, { Location: `${w.url}/yt-session/${s}` }); }

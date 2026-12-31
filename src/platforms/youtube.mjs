@@ -25,6 +25,10 @@ export async function channelOf(cred) {
   const c = r.items?.[0]; if (!c) throw new Error('This Google account has no YouTube channel.');
   return { id: c.id, name: c.snippet.title };
 }
+export async function picture(cred) {
+  const t = (await yt('/youtube/v3/channels?part=snippet&mine=true', await access(cred))).items?.[0]?.snippet.thumbnails;
+  return (t?.medium || t?.default)?.url;
+}
 export async function playlists(cred) {
   const r = await yt('/youtube/v3/playlists?part=snippet&mine=true&maxResults=50', await access(cred));
   return (r.items || []).map(p => ({ id: p.id, name: p.snippet.title }));
