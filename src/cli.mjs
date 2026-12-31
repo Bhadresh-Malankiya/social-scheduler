@@ -61,7 +61,13 @@ const commands = {
   async 'data-repo'() { const { makeData } = await import('./server.mjs'); console.log(`${(await makeData(args[0])).dataRepo} is ready, and private.`); },
   async accounts() { for (const a of read('accounts.json', [])) console.log(`${a.key}  ${a.platform}  ${a.name}`); },
   async connect() { // node src/cli.mjs connect --env-file ~/keys.env   (META_APP_ID, META_APP_SECRET, META_TOKEN or META_PAGE_TOKEN)
-    const f = opt('env-file'); if (!f) throw new Error('Use: connect --env-file FILE');
+    if (opt('google-file')) { // the client_secret….json that Google lets you download; each channel is then one press on the page
+      const j = JSON.parse(fs.readFileSync(opt('google-file'), 'utf8')), g = j.installed;
+      if (!g?.client_id || !g.client_secret) throw new Error('This is not the file of a "Desktop app" client.');
+      const { write } = await import('./local.mjs'); write('config.json', { ...read('config.json', {}), google: { clientId: g.client_id, clientSecret: g.client_secret } });
+      return console.log('Google app saved. Now press "Connect a YouTube channel" on the Accounts screen.');
+    }
+    const f = opt('env-file'); if (!f) throw new Error('Use: connect --env-file FILE or connect --google-file FILE');
     const e = Object.fromEntries(fs.readFileSync(f, 'utf8').split('\n').map(l => /^(\w+)=(.*)$/.exec(l.trim())).filter(Boolean).map(m => [m[1], m[2].replace(/^["']|["']$/g, '')]));
     const { connectMeta } = await import('./server.mjs'), page = !e.META_TOKEN && e.META_PAGE_TOKEN;
     for (const a of await connectMeta(page ? { token: page, appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, lasting: true } : { appId: e.META_APP_ID, appSecret: e.META_APP_SECRET, token: e.META_TOKEN })) console.log(`Connected ${a.platform}: ${a.name}`);
