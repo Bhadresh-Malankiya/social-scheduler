@@ -99,7 +99,7 @@ The page does this for you. If you prefer GitHub's own page: your fork, **Settin
 | --- | --- |
 | `DATA_REPO` | `your-name/social-scheduler-data` |
 | `DATA_TOKEN` | the token from step 4 |
-| `ACCOUNT_…` | one per account, made by the Accounts screen |
+| `ACCOUNTS` | all logins together, written by the Accounts screen |
 
 ## When something is wrong
 
@@ -111,6 +111,7 @@ The page does this for you. If you prefer GitHub's own page: your fork, **Settin
 | "the same text is already on this account" | It protects you from posting twice. **Post again** posts it anyway. |
 | Instagram could not use the file | Export the video as mp4 (H.264, AAC), at most 300 MB and 15 minutes. |
 | YouTube set the video to "private" | Your channel's own settings or an old Google project can do this. Change it in YouTube Studio. |
+| A run at GitHub says "action required" | GitHub holds workflows that look risky until you approve them. Open the run in the Actions tab and press Approve. If it keeps happening, update the scheduler. |
 | gh can't see the repo | `gh auth status` shows which account is signed in. |
 
 ## Stop using it

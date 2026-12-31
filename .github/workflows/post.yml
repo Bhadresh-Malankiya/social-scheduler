@@ -24,4 +24,7 @@ jobs:
           persist-credentials: false
       - run: node src/cli.mjs run
         env:
-          SECRETS_JSON: ${{ toJSON(secrets) }}
+          # Only these three, by name. GitHub holds runs that ask for every secret at once.
+          DATA_REPO: ${{ secrets.DATA_REPO }}
+          DATA_TOKEN: ${{ secrets.DATA_TOKEN }}
+          ACCOUNTS: ${{ secrets.ACCOUNTS }}

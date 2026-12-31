@@ -44,7 +44,10 @@ export async function setup() {
   if (!s.mine) return s;
   const secrets = (await code.r('/actions/secrets?per_page=100').catch(() => ({ secrets: [] }))).secrets.map(x => x.name);
   s.runner = secrets.includes('DATA_TOKEN') && secrets.includes('DATA_REPO');
-  s.missing = s.accounts.filter(a => !secrets.includes(a.key)).map(a => a.name);
+  if (s.accounts.length && s.dataRepo && !secrets.includes('ACCOUNTS')) { // first start after the version that kept one secret per account
+    await saveAll(accounts()); secrets.push('ACCOUNTS'); for (const k of secrets.filter(k => k.startsWith('ACCOUNT_'))) await dropSecret(s.repo, k);
+  }
+  s.missing = secrets.includes('ACCOUNTS') ? [] : s.accounts.map(a => a.name);
   const w = await code.r(`/actions/workflows/${WORKFLOW}`).catch(() => null);
   const last = w && (await code.r(`/actions/workflows/${WORKFLOW}/runs?per_page=1`).catch(() => null))?.workflow_runs?.[0];
   s.timer = w ? { on: w.state === 'active', state: w.state, last: last?.run_started_at || null, result: last?.conclusion || last?.status || null, link: last?.html_url } : null;
@@ -76,20 +79,30 @@ async function saveRunner(token) {
 }
 
 // ---- accounts ----
+// GitHub gets all logins as one secret, because the timer may only ask for secrets by name.
+// It can't be read back, so the private repo keeps the list of keys (no logins): another computer then can't drop accounts by mistake.
+async function saveAll(all, gone = []) {
+  const g = await data(), have = new Set(all.map(a => a.key)), settings = await g.json('settings.json', {}, await g.files());
+  const other = (settings.connected || []).filter(k => !have.has(k) && !gone.includes(k));
+  if (other.length) throw fail(`${other.length} account${other.length > 1 ? 's were' : ' was'} connected on another computer. Copy the folder ~/.social-scheduler from there to here first, or they would stop working.`);
+  const value = JSON.stringify(all); if (Buffer.byteLength(value) > 47_000) throw fail('GitHub’s secret is full: about 80 accounts fit. Disconnect some first.');
+  await setSecret(await myRepo(), 'ACCOUNTS', value); write('accounts.json', all);
+  await g.commit('Accounts', async (f, r) => ({ 'settings.json': { ...DEFAULTS, ...await r('settings.json'), connected: all.map(a => a.key) } }));
+}
 async function saveAccounts(list) {
-  const repo = await myRepo(), all = accounts();
+  const all = accounts();
   for (const a of list) {
     a.key = `ACCOUNT_${a.platform}_${a.id}`.toUpperCase().replace(/\W/g, '_');
-    // Letter case is lost in secret names, and YouTube ids can differ by case alone.
+    // YouTube ids can differ by letter case alone.
     if (a.platform === 'youtube') a.key += '_' + createHash('sha256').update(a.id).digest('hex').slice(0, 4).toUpperCase();
-    const { key, ...value } = a;
-    await setSecret(repo, key, JSON.stringify(value));
-    const i = all.findIndex(x => x.key === key); if (i < 0) all.push(a); else all[i] = a;
-    write('accounts.json', all);
+    const i = all.findIndex(x => x.key === a.key); if (i < 0) all.push(a); else all[i] = a;
   }
-  const g = await data().catch(() => null);
-  await g?.commit('Accounts connected', async (f, r) => { const s = await r('state.json'); if (!s?.accounts) return null; for (const a of list) if (s.accounts[a.key]) delete s.accounts[a.key].problem; return { 'state.json': s }; });
+  await saveAll(all);
+  await (await data()).commit('Accounts connected', async (f, r) => { const s = await r('state.json'); if (!s?.accounts) return null; for (const a of list) if (s.accounts[a.key]) delete s.accounts[a.key].problem; return { 'state.json': s }; });
   return list.map(publicAccount);
+}
+async function disconnect({ key }) {
+  cred(key); await saveAll(accounts().filter(x => x.key !== key), [key]);
 }
 export async function connectMeta(b) {
   const found = await meta.connect({ appId: b.appId?.trim(), appSecret: b.appSecret?.trim(), token: b.token?.trim(), lasting: b.lasting === true });
@@ -277,7 +290,7 @@ const routes = {
   'POST /api/check': b => { build(b.post, accounts()); },
   'POST /api/data-repo': b => makeData(b.name), 'POST /api/runner': b => saveRunner(b.token),
   'POST /api/connect/meta': metaFind, 'POST /api/connect/meta/save': metaSave, 'POST /api/groups': saveGroups, 'POST /api/connect/google': googleStart,
-  'POST /api/disconnect': async b => { const a = cred(b.key); await dropSecret(await myRepo(), a.key); write('accounts.json', accounts().filter(x => x.key !== a.key)); },
+  'POST /api/disconnect': disconnect,
   'POST /api/settings': async b => (await data()).commit('Settings', async (f, r) => ({ 'settings.json': { ...DEFAULTS, ...await r('settings.json'), ...(typeof b.paused === 'boolean' ? { paused: b.paused } : {}), ...(b.gapMinutes >= 0 && b.gapMinutes <= 1440 && b.gapMinutes !== '' ? { gapMinutes: Math.round(b.gapMinutes) } : {}) } })),
   'POST /api/update': async () => { const r = await update(); setTimeout(() => process.exit(75), 400); return r; }
 };

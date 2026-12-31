@@ -37,9 +37,9 @@ test('setup: makes a private repo, refuses a public one, saves tokens only as se
 
 test('accounts: connect Meta and YouTube; the page never gets a token back', async () => {
   const m = await api('POST', 'connect/meta', { appId: '1', appSecret: 'app-secret-9', token: 'short-token' });
-  assert.equal(m.status, 200, m.error); assert.doesNotMatch(m.list, /page-token|app-secret/); assert.equal(secret('ACCOUNT_INSTAGRAM_IG'), null, 'nothing is saved before the choice');
+  assert.equal(m.status, 200, m.error); assert.doesNotMatch(m.list, /page-token|app-secret/); assert.equal(secret('ACCOUNTS'), null, 'nothing is saved before the choice');
   assert.match((await api('POST', 'connect/meta/save', { pick: [] })).error, /at least one/); assert.doesNotMatch((await api('POST', 'connect/meta/save', { pick: [0, 1] })).list, /page-token/);
-  assert.equal(JSON.parse(secret('ACCOUNT_INSTAGRAM_IG')).token, 'page-token-123456');
+  const saved = () => JSON.parse(secret('ACCOUNTS')); assert.equal(saved().find(a => a.key === 'ACCOUNT_INSTAGRAM_IG').token, 'page-token-123456'); assert.doesNotMatch(JSON.stringify(w.files()), /page-token/, 'no login in the repo');
   const g = await api('POST', 'connect/google', { clientId: 'x.apps.googleusercontent.com', clientSecret: 'gsec-12345' }), u = new URL(g.url);
   assert.equal(u.searchParams.get('redirect_uri'), `http://127.0.0.1:${s.port}/oauth/google`); assert.equal(u.searchParams.get('code_challenge_method'), 'S256');
   assert.match((await raw('GET', '/oauth/google?code=1&state=wrong')).headers.location, /problem=/);
@@ -88,7 +88,18 @@ test('several channels from one Google app, groups, and moving a post', async ()
 
 test('songs, playlists, settings, timer, disconnect', async () => {
   assert.match((await api('GET', 'songs?account=ACCOUNT_INSTAGRAM_IG&q=garba')).list, /Garba Night/);
-  await api('POST', 'settings', { gapMinutes: 30 }); assert.deepEqual((await api('GET', 'posts')).settings, { paused: false, gapMinutes: 30, groups: (await api('GET', 'posts')).settings.groups });
+  await api('POST', 'settings', { gapMinutes: 30 }); assert.deepEqual((await api('GET', 'posts')).settings, { paused: false, gapMinutes: 30, connected: (await api('GET', 'posts')).settings.connected, groups: (await api('GET', 'posts')).settings.groups });
   w.workflows.state = 'disabled_inactivity'; assert.equal((await api('GET', 'setup')).timer.on, false); await api('POST', 'timer', { action: 'on' }); assert.equal((await api('GET', 'setup')).timer.on, true);
-  await api('POST', 'disconnect', { key: 'ACCOUNT_FACEBOOK_PAGE' }); assert.equal(secret('ACCOUNT_FACEBOOK_PAGE'), null); assert.equal((await api('GET', 'setup')).accounts.length, 2);
+  await api('POST', 'disconnect', { key: 'ACCOUNT_FACEBOOK_PAGE' }); assert.ok(!secret('ACCOUNTS').includes('ACCOUNT_FACEBOOK_PAGE')); assert.equal((await api('GET', 'setup')).accounts.length, 2);
+});
+
+test('an older setup moves to one secret by itself, and a second computer can not drop accounts', async () => {
+  const f = path.join(dir, 'home', 'accounts.json'), keep = fs.readFileSync(f, 'utf8'); fs.rmSync(path.join(dir, 'secret-ACCOUNTS')); w.secrets = { ACCOUNT_OLD: 1 };
+  assert.deepEqual((await api('GET', 'setup')).missing, []); assert.equal(JSON.parse(secret('ACCOUNTS')).length, JSON.parse(keep).length);
+  fs.writeFileSync(f, '[]'); await api('POST', 'connect/meta', { appId: '1', appSecret: 'app-secret-9', token: 't' });
+  assert.match((await api('POST', 'connect/meta/save', { pick: [0] })).error, /another computer/); assert.equal(JSON.parse(secret('ACCOUNTS')).length, JSON.parse(keep).length); fs.writeFileSync(f, keep);
+});
+
+test('the timer asks for secrets by name only', () => {
+  const y = fs.readFileSync(new URL('../.github/workflows/post.yml', import.meta.url), 'utf8'); assert.doesNotMatch(y, /toJSON\(secrets\)/); for (const k of ['DATA_REPO', 'DATA_TOKEN', 'ACCOUNTS']) assert.match(y, new RegExp(`secrets\\.${k} `));
 });

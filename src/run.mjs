@@ -189,15 +189,11 @@ const changedByOther = new Set();
 const idOf = f => f.split('-').pop().slice(0, 6);
 const saveState = (gh, f) => gh.commit('Update state', async (files, read) => { const s = await read('state.json') || {}; f(s); return { 'state.json': s }; });
 
-// Accounts arrive as GitHub secrets named ACCOUNT_…; each holds one JSON line.
-export function accountsFrom(secrets) {
-  const out = [];
-  for (const [k, v] of Object.entries(secrets)) {
-    if (!k.startsWith('ACCOUNT_')) continue;
-    try { const a = JSON.parse(v); if (platforms[a.platform]) out.push({ ...a, key: k }); else throw 0; }
-    catch { console.log(`The secret ${k} can't be read. Connect that account again.`); }
-  }
-  return out;
+// All logins arrive in one GitHub secret, ACCOUNTS: a list in JSON.
+export function accountsFrom({ ACCOUNTS }) {
+  if (!ACCOUNTS) return [];
+  try { const l = JSON.parse(ACCOUNTS); if (Array.isArray(l) && l.every(a => a.key && a.platform)) return l; } catch {}
+  throw new Error('The secret ACCOUNTS can\'t be read. Connect one account again on the Accounts screen; that writes it anew.');
 }
 export function maskSecrets(accounts, extra = []) {
   if (!process.env.GITHUB_ACTIONS) return;

@@ -26,8 +26,8 @@ const commands = {
     if (!args.includes('--no-open')) execFile(process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'explorer' : 'xdg-open', [url], () => {});
   },
   async run() { // used by the GitHub timer
-    const secrets = JSON.parse(process.env.SECRETS_JSON || '{}');
-    delete process.env.SECRETS_JSON; // so programs started from here can't see them
+    const { DATA_REPO, DATA_TOKEN, ACCOUNTS } = process.env, secrets = { DATA_REPO, DATA_TOKEN, ACCOUNTS };
+    for (const k in secrets) delete process.env[k]; // so programs started from here can't see them
     if (!secrets.DATA_TOKEN || !secrets.DATA_REPO) return console.log('Not set up yet: run "npm start" on your computer and follow the Setup page.');
     const accounts = accountsFrom(secrets); maskSecrets(accounts, [secrets.DATA_REPO]);
     await runOnce({ gh: new GitHub(secrets.DATA_TOKEN, secrets.DATA_REPO), accounts });
